@@ -155,8 +155,10 @@ class VolumeMove:
             raise MoveVolumeError(f"{module_id} is not a module")
         self.uid = self.pw.pw_uid
         self.gid = self.pw.pw_gid
-        self.rundir = Path(f"/run/user/{self.uid}")
         self.offline = False # True when the user session is stopped by us
+        # The holder unit keeps the runtime directory, and the user manager
+        # stopped, see stop_session()
+        self.holder = f"volumectl-rundir-{self.mid}.service"
         self.default_path = _get_default_disk_path()
         target = target.rstrip("/") or "/"
         valid_targets = [bp["path"] for bp in volumes.get_base_paths()] + [self.default_path]
@@ -164,7 +166,11 @@ class VolumeMove:
             raise MoveVolumeError(f"invalid target {target}. Must be one of {{ {', '.join(valid_targets)} }}")
         self.target = target
         if not self.session_is_active():
-            raise MoveVolumeError(f"the user session of {module_id} is not running. Start it with: systemctl start user@{self.uid}.service")
+            start_cmd = f"systemctl start user@{self.uid}.service"
+            if subprocess.run(["systemctl", "-q", "is-active", self.holder]).returncode == 0:
+                # Left by an interrupted move
+                start_cmd = f"systemctl stop {self.holder}; {start_cmd}"
+            raise MoveVolumeError(f"the user session of {module_id} is not running. Start it with: {start_cmd}")
         self.src, self.src_is_bind = self.inspect_volume()
         if self.src_is_bind:
             # Bind volumes are created as BASEPATH/MODULE_ID/VOLUME/_data
@@ -184,25 +190,18 @@ class VolumeMove:
         return subprocess.run(["systemctl", "-q", "is-active", f"user@{self.uid}.service"]).returncode == 0
 
     def podman(self, *args, check=True, stderr=None):
-        """Run rootless Podman for the module. When the user session is
-        stopped, run it with runuser, without PAM session: a login
-        shell (runuser -l) would start the user session again."""
-        if self.offline:
-            # The command is looked up in env["PATH"], too
-            cmd = ["runuser", "-u", self.mid, "--", "podman", "--cgroup-manager=cgroupfs", *args]
-            env = {
-                "HOME": str(self.home),
-                "USER": self.mid,
-                "LOGNAME": self.mid,
-                # The Podman database records the run root path: it
-                # must be the usual one, under XDG_RUNTIME_DIR
-                "XDG_RUNTIME_DIR": str(self.rundir),
-                "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-            }
-            return subprocess.run(cmd, env=env, cwd=self.home, stdout=subprocess.PIPE, stderr=stderr, text=True, check=check)
-        else:
-            cmd = ["runagent", "-m", self.mid, "podman", *args]
-            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=stderr, text=True, check=check)
+        """Run rootless Podman for the module. It works also while the
+        user session is stopped: the hold keeps runagent from starting
+        it again, see stop_session()."""
+        return subprocess.run(["runagent", "-m", self.mid, "podman", *args],
+            stdout=subprocess.PIPE, stderr=stderr, text=True, check=check)
+
+    def hold_is_loaded(self):
+        """Return True if systemd has loaded the drop-in that keeps the
+        user manager stopped while the holder unit is active."""
+        proc = subprocess.run(["systemctl", "show", "-P", "DropInPaths", f"user@{self.uid}.service"],
+            stdout=subprocess.PIPE, text=True)
+        return "/40-hold.conf" in proc.stdout
 
     def inspect_volume(self):
         proc = self.podman("volume", "inspect", self.vol, check=False, stderr=subprocess.DEVNULL)
@@ -297,28 +296,47 @@ class VolumeMove:
         return True
 
     def stop_session(self):
+        """Stop the user manager of the module, and keep its runtime
+        directory: rootless Podman runs without the user manager. A
+        transient unit requires user-runtime-dir@.service, otherwise the
+        directory is removed with the user manager on some distros.
+        While the unit is active, its own runtime directory keeps the
+        user manager stopped, see user@.service.d/40-hold.conf: a PAM
+        session of the module user, like the one opened by runagent
+        for a backup, would start it again."""
         _log(f"stopping the user session of {self.mid}")
+        # Stop the leftover of an interrupted run, if any
+        subprocess.run(["systemctl", "stop", self.holder], stderr=subprocess.DEVNULL)
+        subprocess.run(["systemd-run", "--quiet", "--collect", f"--unit={self.holder}",
+            "--service-type=oneshot", "--property=RemainAfterExit=yes",
+            f"--property=Requires=user-runtime-dir@{self.uid}.service",
+            f"--property=After=user-runtime-dir@{self.uid}.service",
+            f"--property=RuntimeDirectory=nethserver/user-hold/{self.uid}",
+            "true"], check=True)
         self.offline = True
-        subprocess.run(["systemctl", "stop", f"user@{self.uid}.service", f"user-runtime-dir@{self.uid}.service"], check=True)
+        subprocess.run(["systemctl", "stop", f"user@{self.uid}.service"], check=True)
         self.cleanup_runtime()
-        self.rundir.mkdir(mode=0o700)
-        os.chown(self.rundir, self.uid, self.gid)
 
     def cleanup_runtime(self):
-        """Remove the runtime state of rootless Podman, as if the node was
-        rebooted: the next Podman run refreshes its state from scratch."""
+        """Reset the runtime state of rootless Podman, as if the node was
+        rebooted: the next Podman run refreshes its state from scratch.
+        The runtime directory is recreated empty by its unit."""
         subprocess.run(["pkill", "-KILL", "-U", str(self.uid)])
         for _ in range(50):
             if subprocess.run(["pgrep", "-U", str(self.uid)], stdout=subprocess.DEVNULL).returncode != 0:
                 break
             time.sleep(0.1)
-        if os.path.ismount(self.rundir):
-            raise MoveVolumeError(f"{self.rundir} is still mounted")
-        subprocess.run(["rm", "-rf", str(self.rundir), f"/dev/shm/libpod_rootless_lock_{self.uid}"], check=True)
+        subprocess.run(["systemctl", "restart", f"user-runtime-dir@{self.uid}.service"], check=True)
+        subprocess.run(["rm", "-f", f"/dev/shm/libpod_rootless_lock_{self.uid}"], check=True)
 
     def start_session(self):
         _log(f"starting the user session of {self.mid}")
-        self.cleanup_runtime()
+        try:
+            self.cleanup_runtime()
+        finally:
+            # Release the hold. The user manager start recreates the
+            # runtime directory, if it is removed with the holder
+            subprocess.run(["systemctl", "stop", self.holder])
         self.offline = False
         subprocess.run(["systemctl", "start", f"user@{self.uid}.service"], check=True)
 
@@ -379,6 +397,8 @@ class VolumeMove:
         self.check_space()
         self.prepare_destination()
         self.rsync_image() # pull it now, to keep downtime short
+        if not self.hold_is_loaded():
+            raise MoveVolumeError("user@.service.d/40-hold.conf is not loaded. Run systemctl daemon-reload and retry")
         backup_locked = self.lock_backup()
         if not backup_locked:
             if not force:
