@@ -434,3 +434,5 @@ The string representation can contain the following placeholders: `$user`, `$nam
     ```bash
     api-cli run cluster/set-password-warning --data '{"domain": "leader.cluster0.gs.nethserver.net", "notification": true, "days": 1000, "mail_from": "no-reply@nethserver.org", "mail_template_name": "custom", "mail_template_content": "'$(cat custom.txt | base64 -w0)'", "mail_subject": "my expiration"}'
     ```
+
+Provider health is probed on every node and can raise alerts after 2 consecutive failed probes (10 to 16 minutes), see [Metrics and alerting]({{site.baseurl}}/core/metrics#user-domain-probes).

@@ -37,3 +37,41 @@ Configuration:
 If a subscription is enabled, alerts are sent to Nethesis portals by default.
 
 Please refer to the module [README](https://github.com/NethServer/ns8-metrics) for details on alert configuration and customization.
+
+## User domain probes
+
+Every node probes the providers of the user domains with an LDAP bind, as
+the apps of that node do. The result is published through node_exporter,
+so Prometheus scrapes it with the other node metrics.
+
+- Command: `refresh-userdomain-metrics [internal|external]`, run by the node
+  agent. Without argument it probes both locations.
+- Schedule: every 5 minutes, by `refresh-userdomain-metrics.timer`.
+  `node_exporter.service` wants the timer.
+- Deadline: a run writes its files within 40 seconds. A provider that does
+  not answer in time is reported as 0.
+- Alerts: they fire after 2 consecutive failed probes, so 10 to 16 minutes
+  after the failure.
+- Output: `userdomain-internal.prom` and `userdomain-external.prom` in the
+  node_exporter textfile directory. The files are rewritten at every run, so
+  removed domains disappear.
+
+Series:
+
+- `ns8_user_domain_provider_up{domain, location, provider, host, port}`: 1 if
+  the bind works, 0 if not. `provider` is the module id for internal
+  domains and the host for external ones.
+- `ns8_user_domain_probe_timestamp_seconds{location}`: time of the last run.
+
+Failures are logged by `journalctl -t refresh-userdomain-metrics`. The bind password is never logged.
+
+Run a probe at once:
+
+```text
+runagent -m node refresh-userdomain-metrics
+```
+
+A wrong bind password cannot be saved: the bind is checked when an external
+domain or provider is added or changed. If the password later changes or
+expires on the remote server, the probe reports the provider as down. Update
+the bind password of the domain to fix it.

@@ -61,6 +61,24 @@ def _open_ldap_connection(config, get_info=None):
     )
     return ldapconn
 
+def probe_provider_bind(config, host, port):
+    """Bind to a single provider of a domain. Return (True, "") on success,
+    (False, error text) otherwise. The error text never has the password.
+    """
+    pconfig = dict(config, host=host, port=port)
+    ldapconn = None
+    try:
+        ldapconn = _open_ldap_connection(pconfig)
+        return (True, "")
+    except Exception as ex:
+        return (False, type(ex).__name__ + ": " + str(ex))
+    finally:
+        if ldapconn is not None:
+            try:
+                ldapconn.unbind()
+            except Exception:
+                pass
+
 def validate_ldap(config):
     logex = None
     errors = []
