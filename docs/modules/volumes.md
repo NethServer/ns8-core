@@ -199,8 +199,12 @@ the scripts of an application update: `--force` interrupts them, too. A
 backup that starts while finalize runs is postponed: the node
 retries it every minute, for one hour.
 
-If finalize fails, or it is interrupted with Ctrl-C, the original volume
-is restored and the application is started again. When finalize
+If finalize fails, or it is interrupted with Ctrl-C, by a closed terminal
+(for example, a dropped SSH connection) or by `SIGTERM`, the original
+volume is restored and the application is started again. If the command
+is killed with `SIGKILL`, the application stays stopped: check the volume,
+then run `systemctl stop volumectl-rundir-MODULE_ID.service` and
+`systemctl start user@UID.service`. When finalize
 completes, the old data is removed in background by a transient Systemd
 unit, `volumectl-trash-*`. Its name is printed by the command, to check
 its progress with `journalctl -u`.

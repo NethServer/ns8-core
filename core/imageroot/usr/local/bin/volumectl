@@ -111,8 +111,35 @@ class MoveVolumeError(Exception):
     pass
 
 
+def _print(*args):
+    """Print to stderr. Ignore write errors: the terminal may be gone,
+    and the move must be rolled back anyway."""
+    try:
+        print(*args, file=sys.stderr, flush=True)
+    except OSError:
+        pass
+
+
 def _log(*args):
-    print("move-volume:", *args, file=sys.stderr, flush=True)
+    _print("move-volume:", *args)
+
+
+def _interrupt(signum, frame):
+    """Handle SIGHUP and SIGTERM like Ctrl-C (SIGINT). For example, if
+    the SSH connection drops, the move is rolled back and the application
+    is started again."""
+    raise KeyboardInterrupt(signal.Signals(signum).name)
+
+
+def _catch_signals():
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, _interrupt)
+    signal.signal(signal.SIGTERM, _interrupt)
+
+
+def _ignore_signals():
+    for signum in [signal.SIGINT, signal.SIGHUP, signal.SIGTERM]:
+        signal.signal(signum, signal.SIG_IGN)
 
 
 def _get_default_disk_path() -> str:
@@ -415,6 +442,7 @@ class VolumeMove:
             trash = self.home / ".local/share/volumectl-trash" / f"{self.vol}.{int(time.time())}"
         tstart = time.monotonic()
         self.stage = "started"
+        _catch_signals()
         try:
             self.stop_session()
             # The lock holder has been killed with the user session:
@@ -434,7 +462,7 @@ class VolumeMove:
                 self.src.parent.rmdir()
             self.recreate_volume()
         except BaseException as ex:
-            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            _ignore_signals()
             if self.stage != "started":
                 _log(f"restoring the original volume after error: {ex!r}")
                 try:
@@ -444,10 +472,10 @@ class VolumeMove:
                     _log(f"ERROR: the original data is in {trash}. Move it back to {self.src} and check the volume with: runagent -m {self.mid} podman volume inspect {self.vol}")
             raise
         finally:
-            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            _ignore_signals()
             if self.offline:
                 self.start_session()
-            signal.signal(signal.SIGINT, signal.default_int_handler)
+            _catch_signals()
         _log(f"volume {self.vol} of {self.mid} moved to {self.target}. Downtime {time.monotonic() - tstart:.1f}s")
         self.remove_in_background(trash)
 
@@ -457,7 +485,7 @@ def cmd_move_volume(args):
     try:
         fcntl.flock(lockfile, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print(f"move-volume error: another move-volume of {args.for_app} is running", file=sys.stderr)
+        _print(f"move-volume error: another move-volume of {args.for_app} is running")
         sys.exit(2)
     try:
         move = VolumeMove(args.volume_name, args.for_app, args.target)
@@ -466,14 +494,17 @@ def cmd_move_volume(args):
         else:
             move.finalize(force=args.force)
     except MoveVolumeError as ex:
-        print(f"move-volume error: {ex}", file=sys.stderr)
+        _print(f"move-volume error: {ex}")
         sys.exit(2)
     except subprocess.CalledProcessError as ex:
-        print(f"move-volume error: command failed with exit code {ex.returncode}: {' '.join(ex.cmd)}", file=sys.stderr)
+        _print(f"move-volume error: command failed with exit code {ex.returncode}: {' '.join(ex.cmd)}")
         sys.exit(1)
     except OSError as ex:
-        print(f"move-volume error: {ex}", file=sys.stderr)
+        _print(f"move-volume error: {ex}")
         sys.exit(1)
+    except KeyboardInterrupt as ex:
+        _print(f"move-volume error: interrupted by {ex or 'SIGINT'}")
+        sys.exit(130)
 
 
 def main():
