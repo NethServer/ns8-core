@@ -1,0 +1,12 @@
+#
+# Run the backup with the ID given as instance name. Started by the
+# transient backup@<ID>.timer units of backup-timers.service.
+#
+
+[Unit]
+Description=Backup %i
+After=redis.service
+
+[Service]
+Type=oneshot
+ExecStart=runagent -m node run-backup --backup=%i

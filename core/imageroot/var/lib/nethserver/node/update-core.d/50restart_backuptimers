@@ -1,0 +1,12 @@
+#!/bin/bash
+
+#
+# Copyright (C) 2026 Nethesis S.r.l.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+exec 1>&2
+
+# Re-create the backup timers, replacing the legacy backup<ID>.timer
+# units with backup@<ID>.timer. A running backup is not interrupted.
+systemctl restart backup-timers.service
