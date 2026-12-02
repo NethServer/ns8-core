@@ -135,6 +135,9 @@ container=$(buildah from docker.io/library/alpine:3.23.7)
 reponame="restic"
 buildah run ${container} sh <<'EOF'
 apk add --no-cache restic
+# Mount points of a read-only container (see agent.prepare_restic_command)
+mkdir -p /var/cache/restic
+touch /etc/state-include.conf /etc/state-exclude.conf
 EOF
 buildah config \
     --cmd='[]' \

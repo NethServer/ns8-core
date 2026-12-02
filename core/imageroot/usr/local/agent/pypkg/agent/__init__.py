@@ -257,16 +257,33 @@ def prepare_restic_command(rdb, repository, repo_path, podman_args, restic_args)
 
     # Build the Podman command line to run Restic
     container_name = "restic-" + os.environ.get('MODULE_ID', os.environ["AGENT_ID"].replace("/", "")) + "-" + str(os.getpid())
-    podman_cmd = ['podman', 'run',
+    podman_cmd = ['podman']
+    # Rootless agents use the image store created by the node from its
+    # rootfull image storage, if available, so the image is not pulled
+    # from the registry. Rootfull agents find the image in the rootfull
+    # storage: they must not pass --storage-opt, as it replaces the
+    # storage options configured for the node. The store path must match
+    # the one of node/bin/update-restic-store.
+    restic_store = '/var/lib/nethserver/node/restic-store/' + ''.join(
+        c if (c.isascii() and c.isalnum()) or c in '._-' else '_'
+        for c in core_env["RESTIC_IMAGE"])
+    if os.geteuid() != 0 and os.path.isfile(restic_store + '/image-id'):
+        podman_cmd.append(f'--storage-opt=overlay.additionalimagestore={restic_store}')
+    podman_cmd.extend(['run',
         '--interactive', '--rm', '--replace', f'--name={container_name}',
         '--privileged', '--network=host',
         '--env=RESTIC_*',
         '--volume=restic-cache:/var/cache/restic',
         '--log-driver=none',
+        # The image store files are not owned by the user namespace of
+        # rootless modules: nothing can be created in the image root
+        # filesystem. Restic needs only mount points, created in /srv. Its
+        # temporary files go to an anonymous volume, removed by --rm.
+        '--read-only', '--tmpfs=/srv:size=1m', '--volume=/tmp',
         *podman_args,
         core_env["RESTIC_IMAGE"],
         *restic_args,
-    ]
+    ])
 
     return (podman_cmd, restic_env)
 

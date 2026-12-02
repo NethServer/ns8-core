@@ -1,0 +1,56 @@
+#!/bin/bash
+
+#
+# Copyright (C) 2026 Nethesis S.r.l.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+#
+# Copy the Restic image from the rootfull image storage into a read-only
+# image store, readable by any agent. Rootless modules run Restic from it
+# as an additional image store, so a backup never needs to pull the image
+# from a remote registry. See agent.prepare_restic_command().
+#
+# The script is idempotent: it does nothing if the store already contains
+# the image. The current and the previous stores are kept: a Restic
+# container started before the update can still use the previous one.
+#
+
+set -e
+exec 1>&2
+
+source /etc/nethserver/core.env
+
+store_base=/var/lib/nethserver/node/restic-store
+# Must match the store path computed by agent.prepare_restic_command():
+store_dir="${store_base}/${RESTIC_IMAGE//[^A-Za-z0-9._-]/_}"
+
+if ! podman image exists "${RESTIC_IMAGE}"; then
+    podman pull "${RESTIC_IMAGE}"
+fi
+image_id=$(podman image inspect --format '{{.Id}}' "${RESTIC_IMAGE}")
+
+if [[ "$(cat "${store_dir}/image-id" 2>/dev/null)" == "${image_id}" ]]; then
+    exit 0 # the store is up to date
+fi
+
+echo "Creating the Restic image store ${store_dir}"
+install -d -m 0755 "${store_base}"
+tmp_dir=$(mktemp -d "${store_base}/.new.XXXXXX")
+trap 'rm -rf "${tmp_dir}"' EXIT
+podman save "${RESTIC_IMAGE}" | \
+    podman --root "${tmp_dir}/store" --runroot "${tmp_dir}/run" load --quiet
+echo "${image_id}" > "${tmp_dir}/store/image-id"
+chmod -R a+rX "${tmp_dir}/store"
+
+if [[ -e "${store_dir}" ]]; then
+    # Same image name, different image ID (e.g. a development build):
+    # keep the old store aside, it is pruned below like a previous one.
+    mv "${store_dir}" "${store_base}/.old.$(date +%s).${store_dir##*/}"
+fi
+mv "${tmp_dir}/store" "${store_dir}"
+
+# Remove all stores except the two most recent ones
+find "${store_base}" -mindepth 1 -maxdepth 1 -type d ! -name '.new.*' -printf '%T@ %p\n' | \
+    sort -rn | tail -n +3 | cut -d ' ' -f 2- | \
+    xargs -r -d '\n' rm -rf

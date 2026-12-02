@@ -35,6 +35,9 @@ for image in $(
     podman pull "${image}"
 done
 
+echo "Create the Restic image store:"
+/var/lib/nethserver/node/bin/update-restic-store
+
 echo "Set kernel parameters:"
 sysctl -w net.ipv4.ip_unprivileged_port_start=23 -w user.max_user_namespaces=28633 -w net.ipv4.ip_forward=1 | tee /etc/sysctl.d/80-nethserver.conf
 
