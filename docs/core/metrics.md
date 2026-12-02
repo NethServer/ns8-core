@@ -46,13 +46,14 @@ so Prometheus scrapes it with the other node metrics.
 
 - Command: `refresh-userdomain-metrics [internal|external]`, run by the node
   agent. Without argument it probes both locations.
-- Schedule: every 5 minutes, by `refresh-userdomain-metrics.timer`.
+- Schedule: every 2 minutes, by `refresh-userdomain-metrics.timer`.
   `node_exporter.service` wants the timer.
 - Deadline: a run writes its files within 40 seconds. A provider that does
   not answer in time is reported as 0.
-- Alerts: a provider must fail every probe for 10 minutes, so about 3
-  consecutive probes. One successful probe resets the count. The alert
-  arrives 10 to 16 minutes after the failure.
+- Alerts: a single failed probe never raises an alert. One successful probe
+  resets the count. When no provider of a domain answers, the critical alert
+  arrives 4 to 7 minutes after the failure, after 2 or 3 failed probes. A
+  single provider down raises a warning after 10 to 13 minutes.
 - Output: `userdomain-internal.prom` and `userdomain-external.prom` in the
   node_exporter textfile directory. The files are rewritten at every run, so
   removed domains disappear.
