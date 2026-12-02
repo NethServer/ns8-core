@@ -51,9 +51,9 @@ so Prometheus scrapes it with the other node metrics.
 - Deadline: a run writes its files within 40 seconds. A provider that does
   not answer in time is reported as 0.
 - Alerts: a single failed probe never raises an alert. One successful probe
-  resets the count. When no provider of a domain answers, the critical alert
-  arrives 4 to 7 minutes after the failure, after 2 or 3 failed probes. A
-  single provider down raises a warning after 10 to 13 minutes.
+  resets the count. After 2 or 3 failed probes, so 4 to 7 minutes after the
+  failure, a provider down raises a warning, and a domain with no provider
+  left raises a critical alert.
 - Output: `userdomain-internal.prom` and `userdomain-external.prom` in the
   node_exporter textfile directory. The files are rewritten at every run, so
   removed domains disappear.
