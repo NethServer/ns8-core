@@ -87,7 +87,8 @@ def render(location, domains, probe=probe, now=time.time, deadline=DEADLINE):
             try:
                 value = job.result()
             except Exception as ex:
-                log("domain %s provider %s: %s" % (domain["name"], provider["host"], ex))
+                log("domain %s provider %s:%s: %s" % (
+                    domain["name"], provider["host"], provider["port"], ex))
                 value = 0
         lines.append(
             'ns8_user_domain_provider_up{domain="%s",location="%s",provider="%s",host="%s",port="%s"} %d'
@@ -128,9 +129,11 @@ def main():
     arguments = parser.parse_args()
     locations = [arguments.location] if arguments.location else ["internal", "external"]
     os.makedirs(arguments.output_dir, exist_ok=True)
-    # A run started by hand can overlap the timer: the second one exits
+    # A run started by hand can overlap the timer: the second one exits.
+    # Own lock file, refresh-module-metrics locks the output directory itself.
     lock_fd = os.open(
-        arguments.output_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+        os.path.join(arguments.output_dir, ".userdomain.lock"),
+        os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644,
     )
     try:
         try:
