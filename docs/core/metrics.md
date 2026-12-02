@@ -50,8 +50,9 @@ so Prometheus scrapes it with the other node metrics.
   `node_exporter.service` wants the timer.
 - Deadline: a run writes its files within 40 seconds. A provider that does
   not answer in time is reported as 0.
-- Alerts: they fire after 2 consecutive failed probes, so 10 to 16 minutes
-  after the failure.
+- Alerts: a provider must fail every probe for 10 minutes, so about 3
+  consecutive probes. One successful probe resets the count. The alert
+  arrives 10 to 16 minutes after the failure.
 - Output: `userdomain-internal.prom` and `userdomain-external.prom` in the
   node_exporter textfile directory. The files are rewritten at every run, so
   removed domains disappear.
