@@ -209,6 +209,13 @@ completes, the old data is removed in background by a transient Systemd
 unit, `volumectl-trash-*`. Its name is printed by the command, to check
 its progress with `journalctl -u`.
 
+An agent action step can run `move-volume` to show its progress in the
+UI: pass the step's `AGENT_COMFD` file descriptor to the command, for
+example with `exec` in Bash or `pass_fds` in Python. The command then
+sends `set-progress` commands from the data copy, and in finalize also
+for the stop and start of the application, and writes nothing to its
+standard output, which is the output of the step.
+
 Until finalize runs, the original volume is untouched. To cancel a move,
 remove the copied data from the target base path, for example:
 

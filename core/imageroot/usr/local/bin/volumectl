@@ -9,6 +9,7 @@
 import sys
 import os
 import pwd
+import re
 import json
 import time
 import fcntl
@@ -22,6 +23,8 @@ from agent import volumes
 
 VOLUMES_CONF = Path("/etc/nethserver/volumes.conf")
 RSYNC_ARGS = ["rsync", "-aHAXS", "--numeric-ids", "--delete", "--info=progress2"]
+# The overall percent in a line of rsync --info=progress2
+RSYNC_PERCENT = re.compile(rb"\s(\d{1,3})%\s")
 
 
 def save_config(config: ConfigParser):
@@ -142,6 +145,17 @@ def _ignore_signals():
         signal.signal(signum, signal.SIG_IGN)
 
 
+def _agent_comfd_is_open():
+    """Return True if an agent action step runs the command and passes
+    its AGENT_COMFD file descriptor. Otherwise agent.set_progress()
+    would write to stderr."""
+    try:
+        os.fstat(int(os.environ["AGENT_COMFD"]))
+    except (KeyError, ValueError, OSError):
+        return False
+    return True
+
+
 def _get_default_disk_path() -> str:
     """Return the mountpoint of the disk where applications are installed,
     like the list-mountpoints node action does."""
@@ -171,6 +185,7 @@ class VolumeMove:
     def __init__(self, volume_name, module_id, target):
         self.vol = volume_name
         self.mid = module_id
+        self.report_progress = _agent_comfd_is_open()
         if os.path.isdir(f"/var/lib/nethserver/{module_id}"):
             raise MoveVolumeError(f"{module_id} is a rootfull module: only volumes of rootless modules can be moved")
         try:
@@ -275,19 +290,51 @@ class VolumeMove:
             subprocess.run(["podman", "pull", "-q", rsync_image], stdout=subprocess.DEVNULL, check=True)
         return rsync_image
 
-    def rsync(self, final=False):
+    def set_progress(self, value):
+        if self.report_progress:
+            agent.set_progress(value)
+
+    def rsync(self, final=False, progress_range=(0, 99)):
         """Copy the volume data as root, preserving numeric ownership,
         permissions, ACLs, extended attributes (SELinux labels too),
         hard links and sparse files."""
         _log(f"copying {self.src} to {self.dst}")
-        proc = subprocess.run(["podman", "run", "--rm", "--network=none", "--userns=host",
+        cmd = ["podman", "run", "--rm", "--network=none", "--userns=host",
             "--security-opt=label=disable",
             f"--volume={self.src}:/srv/src:ro", f"--volume={self.dst}:/srv/dst",
-            self.rsync_image(), *RSYNC_ARGS, "/srv/src/", "/srv/dst/"])
-        if proc.returncode == 24 and not final:
+            self.rsync_image(), *RSYNC_ARGS, "/srv/src/", "/srv/dst/"]
+        if self.report_progress:
+            returncode = self.run_with_progress(cmd, agent.get_progress_callback(*progress_range))
+        else:
+            returncode = subprocess.run(cmd).returncode
+        if returncode == 24 and not final:
             _log("some files vanished during the copy: run the sync again")
-        elif proc.returncode != 0:
-            raise MoveVolumeError(f"rsync failed with exit code {proc.returncode}")
+        elif returncode != 0:
+            raise MoveVolumeError(f"rsync failed with exit code {returncode}")
+
+    def run_with_progress(self, cmd, progress_callback):
+        """Run rsync and translate its --info=progress2 output to the
+        agent progress. The stdout of an agent action step is its
+        output: the rsync output must not reach it."""
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        try:
+            buf = b""
+            top = -1 # The percent can decrease while rsync scans the files
+            while chunk := os.read(proc.stdout.fileno(), 4096):
+                # Progress lines end with "\r", the last one with "\n"
+                *lines, buf = re.split(rb"[\r\n]", buf + chunk)
+                for line in lines:
+                    match = RSYNC_PERCENT.search(line)
+                    if match and int(match.group(1)) > top:
+                        top = int(match.group(1))
+                        progress_callback(top)
+            return proc.wait()
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            proc.stdout.close()
 
     def agent_busy_pids(self):
         proc = subprocess.run(["runagent", "-m", self.mid, "systemctl", "--user", "show", "agent.service",
@@ -440,6 +487,9 @@ class VolumeMove:
             trash = self.src.parents[1] / ".volumectl-trash" / f"{self.vol}.{int(time.time())}"
         else:
             trash = self.home / ".local/share/volumectl-trash" / f"{self.vol}.{int(time.time())}"
+        # Progress: 5% checks, 10-85% final copy, 90% volume recreated,
+        # then start. The agent sets 100% at the end
+        self.set_progress(5)
         tstart = time.monotonic()
         self.stage = "started"
         _catch_signals()
@@ -453,7 +503,7 @@ class VolumeMove:
             # Check rootless Podman works without the user session,
             # before touching the volume
             self.podman("volume", "inspect", self.vol)
-            self.rsync(final=True)
+            self.rsync(final=True, progress_range=(10, 85))
             # Move the old data aside: it is instant, on the same filesystem
             trash.parent.mkdir(mode=0o700, exist_ok=True)
             os.rename(self.src, trash)
@@ -461,6 +511,7 @@ class VolumeMove:
             if self.src_is_bind:
                 self.src.parent.rmdir()
             self.recreate_volume()
+            self.set_progress(90)
         except BaseException as ex:
             _ignore_signals()
             if self.stage != "started":
