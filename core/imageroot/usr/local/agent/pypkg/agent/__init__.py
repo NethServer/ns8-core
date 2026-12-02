@@ -339,10 +339,11 @@ def get_state_volume_args():
         # Mount Podman volumes by finding their names in the include file:
         with open(install_dir + '/etc/state-include.conf', 'r') as incfile:
             for iline in incfile:
-                if iline.startswith('volumes/'):
-                    sstart = len('volumes/')
-                    send = iline.find('/', sstart)
-                    svolume = iline[sstart:send]
+                # The last line might not end with a line terminator
+                ipath = iline.rstrip('\n')
+                if ipath.startswith('volumes/'):
+                    # The volume name is the first path component after "volumes/"
+                    svolume = ipath.removeprefix('volumes/').split('/', 1)[0]
                     if not svolume:
                         continue
                     elif module_is_rootfull:
