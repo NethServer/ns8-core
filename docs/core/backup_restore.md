@@ -36,7 +36,10 @@ and a procedure tailored for single node cluster disaster recovery.
 
 - Every cluster node manages a pool of Systemd timers with the
   `backup-timers.service` unit, to start the backups at the scheduled
-  times. The node `run-backup` helper command iterates over the configured
+  times. Each transient `backup@<backup ID>.timer` starts the
+  `backup@<backup ID>.service` instance of a static template unit, so a
+  timer can be re-created while its backup is running. Run `runagent -m
+  node schedule-backup list-timers` to list them. The node `run-backup` helper command iterates over the configured
   applications and executes their `module-backup` procedure, by `runagent`
   impersonation. The `run-backup` command also updates the backup status
   of every application in Redis key `node/<node ID>/backup_status/<backup
