@@ -9,6 +9,7 @@ import redis
 import argparse
 import json
 import os
+import pwd
 import subprocess
 import sys
 import time
@@ -55,6 +56,15 @@ def get_module_repopath(rdb, module_id):
     image_url = env.get("IMAGE_URL", "")
     module_uuid = rdb.hget("cluster/module_uuid", module_id) or ""
     return agent.get_image_name_from_url(image_url) + "/" + module_uuid
+
+def user_session_is_active(module_id):
+    """Return False if the module is rootless and its user session is not
+    running, for example because volumectl move-volume stopped it."""
+    try:
+        uid = pwd.getpwnam(module_id).pw_uid
+    except KeyError:
+        return True # rootfull module
+    return subprocess.run(["systemctl", "--quiet", "is-active", f"user@{uid}.service"]).returncode == 0
 
 def run_module_backup(module_id, backup_id):
     """Run backup for a single module. Returns the exit code."""
@@ -160,6 +170,11 @@ def upload_cluster_backup(rdb, repository, backup_id, cluster_uuid):
 
 def process_module(rdb, module_id, backup_id, node_id, repository, retention):
     """Run backup for one module, handle post-backup tasks. Returns exit code."""
+    if not user_session_is_active(module_id):
+        # Retry it later, like a running backup: for example, volumectl
+        # move-volume stops the session while it moves the module data
+        print(agent.SD_NOTICE + f"{module_id}: the user session is not running", file=sys.stderr)
+        return EXIT_ALREADY_RUNNING
     start_time = int(time.time())
     repopath = get_module_repopath(rdb, module_id)
     remove_stale_locks(rdb, repository, repopath)

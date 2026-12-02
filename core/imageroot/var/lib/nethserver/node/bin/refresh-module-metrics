@@ -104,6 +104,18 @@ def list_modules(nethserver_root=NETHSERVER_ROOT, passwd_entries=pwd.getpwall):
     return items
 
 
+def user_session_is_active(module_id):
+    """Return False if the module is rootless and its user session is not
+    running, for example because volumectl move-volume stopped it."""
+    try:
+        uid = pwd.getpwnam(module_id).pw_uid
+    except KeyError:
+        return True  # rootfull module
+    return subprocess.run(
+        ["systemctl", "--quiet", "is-active", "user@%d.service" % uid]
+    ).returncode == 0
+
+
 def run_export(module_id, command=("runagent", "-m")):
     """Return the export-metrics output of a module, or raise MetricsError."""
     time.sleep(random.uniform(0, MAX_DELAY))
@@ -134,7 +146,11 @@ def run_export(module_id, command=("runagent", "-m")):
     return relabel(out.decode("utf-8", errors="replace"), module_id)
 
 
-def collect(modules, export=run_export):
+def output_name(module_id):
+    return "%s%s.prom" % (OUTPUT_PREFIX, module_id)
+
+
+def collect(modules, export=run_export, session_active=user_session_is_active):
     """Return ({output file: content}, {output files to keep as they are})."""
     outputs = {}
     keep = set()
@@ -148,9 +164,19 @@ def collect(modules, export=run_export):
             if not os.access(path, os.X_OK):
                 log(module_id, "%s is not executable: ignored" % path)
                 continue
+            if not session_active(module_id):
+                # Do not run the module command while its user session is
+                # stopped: keep its last output
+                log(
+                    module_id,
+                    "the user session is not running: last output kept",
+                    level=agent.SD_NOTICE,
+                )
+                keep.add(output_name(module_id))
+                continue
             jobs[module_id] = pool.submit(export, module_id)
     for module_id, job in jobs.items():
-        name = "%s%s.prom" % (OUTPUT_PREFIX, module_id)
+        name = output_name(module_id)
         try:
             outputs[name] = job.result()
         except Exception as ex:
