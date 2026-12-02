@@ -139,6 +139,11 @@ apk add --no-cache restic
 mkdir -p /var/cache/restic
 touch /etc/state-include.conf /etc/state-exclude.conf
 EOF
+# /etc/resolv.conf is mounted during "buildah run" and removed afterwards:
+# copy an empty file to keep its mount point in the image
+restic_empty_file=$(mktemp)
+cleanup_list+=("${restic_empty_file}")
+buildah copy --chmod 0644 "${container}" "${restic_empty_file}" /etc/resolv.conf
 buildah config \
     --cmd='[]' \
     --entrypoint='["/usr/bin/restic"]' \
