@@ -178,6 +178,8 @@ def get_internal_domains(rdb):
             continue # skip new domain module instance
 
         node_id = rdb.hget(f'module/{module_id}/environment', 'NODE_ID')
+        if node_id is None:
+            continue # half installed or half removed module, do not break the other providers
         domains[domain_name]['providers'].append({
             "id": module_id,
             "ui_name": rdb.get(f'module/{module_id}/ui_name') or "",
