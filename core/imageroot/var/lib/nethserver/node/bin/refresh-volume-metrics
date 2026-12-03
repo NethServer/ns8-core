@@ -23,6 +23,7 @@ import os
 import os.path
 import pwd
 import re
+import subprocess
 import sys
 import time
 import traceback
@@ -291,12 +292,41 @@ def collect_rootfull(
     return volumes, modules
 
 
-def collect_rootless(passwd_entries=pwd.getpwall, skipped=None):
+def default_target_active(module_id):
+    """Return True if the user manager of a rootless module has reached its
+    default target. Otherwise the module is stopped, for example while
+    "volumectl move-volume" or the transfer-state action copies its data."""
+    try:
+        return subprocess.run(
+            ["runagent", "-m", module_id, "systemctl", "--user", "-q", "is-active", "default.target"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def collect_rootless(
+    passwd_entries=pwd.getpwall, skipped=None, started=default_target_active
+):
     """Collect volumes, image store and state for every rootless module."""
     volumes = []
     modules = {}
 
     for module_id, home in list_rootless_modules(passwd_entries):
+        # A stopped module may have its volume data copied and recreated
+        # meanwhile: the trees are changing, and walking them would also
+        # compete with the copy for the disk
+        if not started(module_id):
+            mark_skipped(skipped, module_id)
+            print(
+                "collect_rootless(): skipping module %s: it is not started"
+                % module_id,
+                file=sys.stderr,
+            )
+            continue
         # One unreadable module must never cost us the whole node's metrics:
         # log it, skip it, keep collecting the rest.
         try:
