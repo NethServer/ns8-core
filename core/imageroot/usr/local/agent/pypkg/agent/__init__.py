@@ -277,9 +277,10 @@ def prepare_restic_command(rdb, repository, repo_path, podman_args, restic_args)
         '--log-driver=none',
         # The image store files are not owned by the user namespace of
         # rootless modules: nothing can be created in the image root
-        # filesystem. Restic needs only mount points, created in /srv. Its
-        # temporary files go to an anonymous volume, removed by --rm.
-        '--read-only', '--tmpfs=/srv:size=1m', '--volume=/tmp',
+        # filesystem. Restic needs only mount points, created in /srv, and
+        # temporary files, written in /tmp. Both are anonymous volumes,
+        # removed by --rm.
+        '--read-only', '--volume=/srv', '--volume=/tmp',
         *podman_args,
         core_env["RESTIC_IMAGE"],
         *restic_args,

@@ -24,9 +24,11 @@ registry and works also without Internet access.
 
 The Restic container root filesystem is read-only. Additional Podman
 arguments of `agent.run_restic()` and `agent.prepare_restic_command()`
-can mount files and volumes only under `/srv`, a small in-memory
-directory reserved for mount points. Restic temporary files are written
-in `/tmp`, an anonymous volume removed with the container.
+should mount files and volumes under `/srv`, the working directory.
+`/srv` and `/tmp`, where Restic writes its temporary files, are
+anonymous volumes removed with the container: files written there
+outside a mount are lost, and writing outside `/srv`, `/tmp` and any
+mount fails. Do not mount anything on `/srv` or `/tmp` themselves.
 
 A module backup is saved under a reserved Restic repository inside one or
 more *backup destinations*. A module has no direct access to destinations
