@@ -21,6 +21,9 @@ EXIT_ALREADY_RUNNING = 3
 RESTIC_EXIT_NO_REPOSITORY = 10
 RETRY_INTERVAL = 60   # seconds between retries
 RETRY_TIMEOUT = 3600  # total retry window in seconds
+HINT_MAX_SIZE = 65536 # bytes read from the Restic cache hint file
+ROOT_CACHE_DIR = "/var/lib/containers/storage/volumes/restic-cache/_data"
+HEX_DIGITS = set("0123456789abcdef")
 
 # Relative to the agent working directory, and shared with the node_exporter
 # container as its textfile collector directory
@@ -74,12 +77,78 @@ def run_module_backup(module_id, backup_id):
     )
     return result.returncode
 
+def get_module_cache_dir(module_id):
+    """Return the Restic cache directory of a rootless module, an empty
+    string if it does not exist yet, or None for a rootfull module.
+    module-backup writes the volume location in a hint file. The default
+    location is the fallback."""
+    try:
+        home_dir = pwd.getpwnam(module_id).pw_dir
+    except KeyError:
+        return None
+    candidates = [read_cache_hint(os.path.join(home_dir, ".config/state/.restic-cache.json"))]
+    candidates.append(os.path.join(home_dir, ".local/share/containers/storage/volumes/restic-cache/_data"))
+    for cache_dir in candidates:
+        # Reject characters that alter the meaning of the --volume option
+        if isinstance(cache_dir, str) and os.path.isabs(cache_dir) and not set(":,") & set(cache_dir) and os.path.isdir(cache_dir):
+            return cache_dir
+    return ""
+
+def get_cache_args(cache_dir):
+    """Return the (podman_args, restic_args) pair that gives the Restic
+    commands of this node agent the module cache.
+
+    Retention and stats run here, with the node credentials, so that the
+    module can only add data to its repository. Without these arguments,
+    Restic would rebuild the cache of a rootless module in the
+    "restic-cache" volume of root, a duplicate.
+
+    The module cache is mounted as an overlay on /srv/cache (reserved
+    path, see module-backup for other /srv entries): its content is read, and
+    Restic writes go to an upper layer that Podman discards with the
+    container. Restic verifies the content hash of cached files, so a file
+    altered by the module is downloaded again from the repository.
+    """
+    if cache_dir is None:
+        return [], [] # rootfull module: its cache is the volume of root
+    elif not cache_dir:
+        return [], ["--no-cache"] # Restic has not run in the module yet
+    return [f"--volume={cache_dir}:/srv/cache:O"], ["--cache-dir=/srv/cache"]
+
+def remove_root_cache_duplicates(module_cache_dir):
+    """Remove the copies of a rootless module cache from the "restic-cache"
+    volume of root. Core versions before this one created them, and some
+    cluster actions, like read-backup-snapshots, still run Restic as root
+    on module repositories. The module cache gives the names of the
+    copies, its repository IDs: they are removed only from ROOT_CACHE_DIR."""
+    try:
+        repo_ids = [name for name in os.listdir(module_cache_dir) if len(name) == 64 and set(name) <= HEX_DIGITS]
+    except OSError:
+        return
+    if repo_ids:
+        subprocess.run(["rm", "-rf", "--"] + [os.path.join(ROOT_CACHE_DIR, repo_id) for repo_id in repo_ids])
+
+def read_cache_hint(hint_file):
+    """Return the Restic cache directory from the module hint file, the
+    output of "podman volume inspect restic-cache". The file is written by
+    the module: do not follow links, do not block on FIFOs, read a limited
+    amount of data, and return None on any failure."""
+    try:
+        fd = os.open(hint_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd) as fp:
+            ovolume = json.loads(fp.read(HINT_MAX_SIZE))[0]
+        # Like volumectl does, read the device of a bind volume first
+        return (ovolume.get("Options") or {}).get("device") or ovolume["Mountpoint"]
+    except Exception:
+        return None
+
 def remove_stale_locks(rdb, repository, repopath):
     """Remove stale Restic locks from a module's repository. A lock upload
     that timed out at the rclone gateway can still be stored remotely, and
     Restic never removes it: an exclusive one blocks any later backup."""
     try:
-        proc = agent.run_restic(rdb, repository, repopath, [], ["unlock"], text=True, stderr=subprocess.PIPE)
+        # Unlock needs no cache: do not create one in the volume of root
+        proc = agent.run_restic(rdb, repository, repopath, [], ["--no-cache", "unlock"], text=True, stderr=subprocess.PIPE)
     except Exception as ex:
         print(agent.SD_WARNING + f"restic unlock failed for {repository}/{repopath}: {ex}", file=sys.stderr)
         return
@@ -88,11 +157,12 @@ def remove_stale_locks(rdb, repository, repopath):
     if proc.returncode != 0:
         print(agent.SD_WARNING + f"restic unlock failed for {repository}/{repopath}: {proc.stderr.strip()}", file=sys.stderr)
 
-def collect_backup_stats(rdb, repository, repopath, start_time):
+def collect_backup_stats(rdb, repository, repopath, cache_args, start_time):
     """Collect restic stats for a module's backup. Returns status dict."""
     status = {"start": start_time, "total_size": 0, "total_file_count": 0, "snapshots_count": 0, "errors": 0}
     try:
-        stats_proc = agent.run_restic(rdb, repository, repopath, [], ["stats", "--json", "latest"], text=True, stdout=subprocess.PIPE, check=True)
+        podman_args, restic_args = cache_args
+        stats_proc = agent.run_restic(rdb, repository, repopath, podman_args, restic_args + ["stats", "--json", "latest"], text=True, stdout=subprocess.PIPE, check=True)
         status.update(json.loads(stats_proc.stdout))
     except Exception as ex:
         print(f"[ERROR] restic stats failed for {repository}/{repopath}: {ex}", file=sys.stderr)
@@ -121,10 +191,11 @@ def store_backup_status(node_id, backup_id, module_id, status):
     except (ValueError, redis.exceptions.RedisError) as ex:
         print(agent.SD_WARNING + "Cannot store backup status!", ex, file=sys.stderr)
 
-def run_retention(rdb, repository, repopath, retention):
+def run_retention(rdb, repository, repopath, cache_args, retention):
     """Apply retention policy after a successful backup. Returns True on success, False on failure."""
     try:
-        agent.run_restic(rdb, repository, repopath, [], [
+        podman_args, restic_args = cache_args
+        agent.run_restic(rdb, repository, repopath, podman_args, restic_args + [
             "forget", "--prune", f"--keep-last={retention}",
         ], check=True)
         return True
@@ -184,19 +255,25 @@ def process_module(rdb, module_id, backup_id, node_id, repository, retention):
 
     success = (rc == 0)
 
+    # The module cache exists only after Restic ran in the module
+    cache_dir = get_module_cache_dir(module_id)
+    cache_args = get_cache_args(cache_dir)
+
     # Collect stats
-    status = collect_backup_stats(rdb, repository, repopath, start_time)
+    status = collect_backup_stats(rdb, repository, repopath, cache_args, start_time)
     if not success:
         status["errors"] += 1
 
     if success:
-        if not run_retention(rdb, repository, repopath, retention):
+        if not run_retention(rdb, repository, repopath, cache_args, retention):
             success = False
             rc = 1
             status["errors"] += 1
 
     store_backup_status(node_id, backup_id, module_id, status)
     update_repopath_json(rdb, repository, backup_id, module_id, repopath, success)
+    if cache_dir:
+        remove_root_cache_duplicates(cache_dir)
     return rc
 
 def main():
