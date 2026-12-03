@@ -15,6 +15,21 @@ parent: Modules
 The module backup engine is [Restic](https://restic.net/) which runs
 inside a container (see `RESTIC_IMAGE` in `/etc/nethserver/core.env`).
 
+The node copies the Restic image from its rootfull image storage to a
+read-only image store under `/var/lib/nethserver/node/restic-store/`,
+during core installation and update. The Restic container of rootless
+modules runs from it, while rootfull agents find the image in the
+rootfull storage. A backup does not need to pull the image from a remote
+registry and works also without Internet access.
+
+The Restic container root filesystem is read-only. Additional Podman
+arguments of `agent.run_restic()` and `agent.prepare_restic_command()`
+should mount files and volumes under `/srv`, the working directory.
+`/srv` and `/tmp`, where Restic writes its temporary files, are
+anonymous volumes removed with the container: files written there
+outside a mount are lost, and writing outside `/srv`, `/tmp` and any
+mount fails. Do not mount anything on `/srv` or `/tmp` themselves.
+
 A module backup is saved under a reserved Restic repository inside one or
 more *backup destinations*. A module has no direct access to destinations
 and their secret configuration: it must access them through the local node
