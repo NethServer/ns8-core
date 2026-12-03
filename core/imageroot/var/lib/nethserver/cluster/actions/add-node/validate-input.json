@@ -44,6 +44,10 @@
             "description": "List of node flags",
             "type": "array",
             "items": { "type": "string" }
+        },
+        "vpn_psk": {
+            "description": "If true, the node supports the WireGuard VPN preshared key: it is returned in the output as `vpn_preshared_key`",
+            "type": "boolean"
         }
     }
 }

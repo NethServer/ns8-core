@@ -9,6 +9,7 @@
 # routing table, update Wireguard routing (AllowedIPs) setup.
 
 import agent
+import cluster.vpn
 import os
 import sys
 import socket
@@ -19,10 +20,11 @@ import ipaddress as ipm
 self_id = int(os.environ['NODE_ID'])
 
 # Connect to the local Redis replica and read VPN configuration of each
-# node:
-with agent.redis_connect(use_replica=True) as rdb:
+# node. Privileged access is required to read the VPN preshared key:
+with agent.redis_connect(use_replica=True, privileged=True) as rdb:
     leader_id = int(rdb.hget('cluster/environment', 'NODE_ID'))
     cluster_network = rdb.get('cluster/network')
+    vpn_psk = rdb.get(cluster.vpn.PSK_REDIS_KEY)
     peers = {}
     for pkey in rdb.scan_iter('node/*/vpn'):
         node_id = int(pkey.removeprefix('node/').removesuffix('/vpn'))
@@ -31,6 +33,22 @@ with agent.redis_connect(use_replica=True) as rdb:
 agent.assert_exp(len(peers) >= 0)
 agent.assert_exp(leader_id > 0)
 agent.assert_exp(cluster_network)
+
+# Restore the preshared key file, e.g. after a leader change
+if vpn_psk and cluster.vpn.read_psk() != vpn_psk:
+    print(agent.SD_NOTICE + f"Writing VPN preshared key file {cluster.vpn.PSK_PATH}", file=sys.stderr)
+    cluster.vpn.write_psk(vpn_psk)
+
+def get_psk_args(node_id):
+    """Return the preshared-key arguments of `wg set` for the peer node_id.
+    A leader-worker link uses the key if the worker node has the psk flag."""
+    worker_id = node_id if self_id == leader_id else self_id
+    if peers.get(worker_id, {}).get('psk') != '1':
+        return [] # do not change the peer preshared key
+    if not vpn_psk:
+        print(agent.SD_WARNING + f"VPN preshared key for node/{node_id} not found", file=sys.stderr)
+        return []
+    return ['preshared-key', cluster.vpn.PSK_PATH]
 
 # Convert Redis VPN records to our VPN data model
 destmap = {}
@@ -116,6 +134,7 @@ for node_id in destmap:
         'persistent-keepalive', '25',
         'allowed-ips', ','.join(allowed_ips),
         *(['endpoint', f"{peer_host}:{peer_port}"] if peer_host else []), # optional arguments
+        *get_psk_args(node_id),
         log_command=True,
     )
     if wset_proc.returncode != 0:
