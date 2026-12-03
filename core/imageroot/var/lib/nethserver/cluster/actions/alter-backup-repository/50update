@@ -35,7 +35,13 @@ def main():
     if provider == 'cluster':
         rclone_conf = f"[{destination_uuid}]\ntype=local\n"
         destination_basepath = '/srv/repo'
-        validation_nodes = set(cluster.backup.lookup_node_from_webdav_url(rdb, url) or '0')
+        node_id = cluster.backup.lookup_node_from_webdav_url(rdb, url)
+        if not node_id:
+            print(f"No cluster node matches the internal repository URL {url}", file=sys.stderr)
+            agent.set_status('validation-failed')
+            json.dump([{'field':'parameters','parameter':'parameters','value':'','error':'backup_repository_not_accessible'}], fp=sys.stdout)
+            sys.exit(4)
+        validation_nodes = {node_id}
     elif provider == 'rclone':
         if parameters.get('rclone_conf_secret') == "":
             # Configuration Unchanged, replace empty string with the full value read from DB:
