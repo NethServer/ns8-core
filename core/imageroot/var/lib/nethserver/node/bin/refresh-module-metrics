@@ -27,6 +27,15 @@ import time
 DEFAULT_OUTPUT_DIR = "./node_exporter"
 OUTPUT_PREFIX = "module-"
 COMMAND = "export-metrics"
+# For a rootless module, the command runs only if the module user manager
+# has reached its default target: "volumectl move-volume" or the
+# transfer-state action may have stopped the module. Otherwise the run
+# exits with NOT_STARTED
+NOT_STARTED = 254
+SCRIPT = 'systemctl --user -q is-active default.target || exit %d; exec %s' % (
+    NOT_STARTED,
+    COMMAND,
+)
 TIMEOUT = 30
 KILL_WAIT = 5
 # Spread the process forks of many modules
@@ -47,6 +56,10 @@ _IDENTITY_LABEL_RE = re.compile(r"(?:^|[,{ \t])(?:module|module_id)[ \t]*=")
 
 class MetricsError(Exception):
     """Module metrics that cannot be published."""
+
+
+class ModuleNotStarted(MetricsError):
+    """The module user manager has not reached its default target."""
 
 
 def log(module_id, message, level=agent.SD_WARNING):
@@ -104,24 +117,15 @@ def list_modules(nethserver_root=NETHSERVER_ROOT, passwd_entries=pwd.getpwall):
     return items
 
 
-def user_session_is_active(module_id):
-    """Return False if the module is rootless and its user session is not
-    running, for example because volumectl move-volume stopped it."""
-    try:
-        uid = pwd.getpwnam(module_id).pw_uid
-    except KeyError:
-        return True  # rootfull module
-    return subprocess.run(
-        ["systemctl", "--quiet", "is-active", "user@%d.service" % uid]
-    ).returncode == 0
-
-
-def run_export(module_id, command=("runagent", "-m")):
-    """Return the export-metrics output of a module, or raise MetricsError."""
+def run_export(module_id, rootless=False, command=("runagent", "-m")):
+    """Return the export-metrics output of a module, or raise MetricsError.
+    A rootless module is skipped if its user manager has not reached its
+    default target."""
     time.sleep(random.uniform(0, MAX_DELAY))
+    args = ["sh", "-c", SCRIPT] if rootless else [COMMAND]
     # A new session, so a timeout kills every process of the run
     proc = subprocess.Popen(
-        list(command) + [module_id, COMMAND],
+        list(command) + [module_id] + args,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -141,16 +145,14 @@ def run_export(module_id, command=("runagent", "-m")):
         raise MetricsError("%s timed out after %d seconds" % (COMMAND, TIMEOUT))
     for line in err.decode("utf-8", errors="replace").splitlines():
         log(module_id, line, level="")
+    if proc.returncode == NOT_STARTED:
+        raise ModuleNotStarted("the module is stopped")
     if proc.returncode != 0:
         raise MetricsError("%s failed with exit code %d" % (COMMAND, proc.returncode))
     return relabel(out.decode("utf-8", errors="replace"), module_id)
 
 
-def output_name(module_id):
-    return "%s%s.prom" % (OUTPUT_PREFIX, module_id)
-
-
-def collect(modules, export=run_export, session_active=user_session_is_active):
+def collect(modules, export=run_export):
     """Return ({output file: content}, {output files to keep as they are})."""
     outputs = {}
     keep = set()
@@ -164,21 +166,15 @@ def collect(modules, export=run_export, session_active=user_session_is_active):
             if not os.access(path, os.X_OK):
                 log(module_id, "%s is not executable: ignored" % path)
                 continue
-            if not session_active(module_id):
-                # Do not run the module command while its user session is
-                # stopped: keep its last output
-                log(
-                    module_id,
-                    "the user session is not running: last output kept",
-                    level=agent.SD_NOTICE,
-                )
-                keep.add(output_name(module_id))
-                continue
-            jobs[module_id] = pool.submit(export, module_id)
+            rootless = install_dir != os.path.join(NETHSERVER_ROOT, module_id)
+            jobs[module_id] = pool.submit(export, module_id, rootless)
     for module_id, job in jobs.items():
-        name = output_name(module_id)
+        name = "%s%s.prom" % (OUTPUT_PREFIX, module_id)
         try:
             outputs[name] = job.result()
+        except ModuleNotStarted as ex:
+            log(module_id, "%s: last output kept" % ex, level=agent.SD_NOTICE)
+            keep.add(name)
         except Exception as ex:
             # Keep the last output of a module that failed this time
             log(module_id, "%s: last output kept" % ex)

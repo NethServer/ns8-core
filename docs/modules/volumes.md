@@ -193,7 +193,9 @@ running a task, the command refuses to
 stop it. Retry later, or add `--force` to stop the agent anyway: the
 running task is interrupted and never returns a result to its caller.
 Containers that do not stop with their services, for example started by
-an action, make the command refuse, too: `--force` stops them.
+an action, make the command refuse, too: `--force` stops them. The node
+metrics collectors skip a rootless application while the
+`default.target` of its user session is not active, as during finalize.
 
 The command refuses also if a backup of the application is running, or
 the scripts of an application update: `--force` interrupts them, too. A
