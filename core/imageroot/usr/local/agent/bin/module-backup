@@ -129,6 +129,16 @@ except Exception as ex:
     print(f"[ERROR] restic init failed: {ex}", file=sys.stderr)
     sys.exit(1)
 
+if not module_is_rootfull:
+    # Tell run-backup where the Restic cache volume is: the node agent
+    # reuses the cache for retention and stats. Errors are ignored, as
+    # run-backup falls back to the default volume location.
+    try:
+        with open(os.path.join(state_dir, ".restic-cache.json"), "w") as fp:
+            subprocess.run(["podman", "volume", "inspect", "restic-cache"], stdout=fp, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
 agent_progress_callback = agent.get_progress_callback(1, 95)
 def backup_progress_callback(omessage):
     global agent_progress_callback
