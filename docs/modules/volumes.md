@@ -184,15 +184,16 @@ ownership, permissions, ACLs, extended attributes (including SELinux
 labels), hard links and sparse files. Both steps check the target has
 enough free space.
 
-During the finalize step the whole user session of the application is
-stopped: all its services, timers and its agent. Its runtime directory,
-`/run/user/UID`, is kept by a transient unit, `volumectl-rundir-*`, until
-the session starts again. While that unit is active, `user@UID.service`
-is kept stopped, so that other commands, like `runagent` run by a
-backup, cannot start it again. If the agent is running
-a task, the command refuses to stop it. Retry later, or add `--force` to
-stop the agent anyway: the running task is interrupted and never
-returns a result to its caller.
+During the finalize step the services, timers and agent of the
+application are stopped, like the `transfer-state` action does when an
+application is cloned or moved: its user session keeps running.
+Meanwhile new tasks for the application are refused, because its agent
+is not connected: the UI and `api-cli` report an error. If the agent is
+running a task, the command refuses to
+stop it. Retry later, or add `--force` to stop the agent anyway: the
+running task is interrupted and never returns a result to its caller.
+Containers that do not stop with their services, for example started by
+an action, make the command refuse, too: `--force` stops them.
 
 The command refuses also if a backup of the application is running, or
 the scripts of an application update: `--force` interrupts them, too. A
@@ -203,8 +204,8 @@ If finalize fails, or it is interrupted with Ctrl-C, by a closed terminal
 (for example, a dropped SSH connection) or by `SIGTERM`, the original
 volume is restored and the application is started again. If the command
 is killed with `SIGKILL`, the application stays stopped: check the volume,
-then run `systemctl stop volumectl-rundir-MODULE_ID.service` and
-`systemctl start user@UID.service`. When finalize
+then start it again with `runagent -m MODULE_ID systemctl --user isolate
+default.target`. When finalize
 completes, the old data is removed in background by a transient Systemd
 unit, `volumectl-trash-*`. Its name is printed by the command, to check
 its progress with `journalctl -u`.

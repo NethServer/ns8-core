@@ -178,9 +178,9 @@ class VolumeMove:
     """Move the data of a rootless module volume to another base path.
 
     The sync() step copies the data while the module is running. The
-    finalize() step stops the module user session, copies the last
-    changes, recreates the volume at the new location and starts the
-    session again. Old data is removed in background."""
+    finalize() step stops the module services, timers and agent, copies
+    the last changes, recreates the volume at the new location and starts
+    them again. Old data is removed in background."""
 
     def __init__(self, volume_name, module_id, target):
         self.vol = volume_name
@@ -197,10 +197,7 @@ class VolumeMove:
             raise MoveVolumeError(f"{module_id} is not a module")
         self.uid = self.pw.pw_uid
         self.gid = self.pw.pw_gid
-        self.offline = False # True when the user session is stopped by us
-        # The holder unit keeps the runtime directory, and the user manager
-        # stopped, see stop_session()
-        self.holder = f"volumectl-rundir-{self.mid}.service"
+        self.stopped = False # True when the application is stopped by us
         self.default_path = _get_default_disk_path()
         target = target.rstrip("/") or "/"
         valid_targets = [bp["path"] for bp in volumes.get_base_paths()] + [self.default_path]
@@ -208,11 +205,7 @@ class VolumeMove:
             raise MoveVolumeError(f"invalid target {target}. Must be one of {{ {', '.join(valid_targets)} }}")
         self.target = target
         if not self.session_is_active():
-            start_cmd = f"systemctl start user@{self.uid}.service"
-            if subprocess.run(["systemctl", "-q", "is-active", self.holder]).returncode == 0:
-                # Left by an interrupted move
-                start_cmd = f"systemctl stop {self.holder}; {start_cmd}"
-            raise MoveVolumeError(f"the user session of {module_id} is not running. Start it with: {start_cmd}")
+            raise MoveVolumeError(f"the user session of {module_id} is not running. Start it with: systemctl start user@{self.uid}.service")
         self.src, self.src_is_bind = self.inspect_volume()
         if self.src_is_bind:
             # Bind volumes are created as BASEPATH/MODULE_ID/VOLUME/_data
@@ -231,19 +224,15 @@ class VolumeMove:
     def session_is_active(self):
         return subprocess.run(["systemctl", "-q", "is-active", f"user@{self.uid}.service"]).returncode == 0
 
-    def podman(self, *args, check=True, stderr=None):
-        """Run rootless Podman for the module. It works also while the
-        user session is stopped: the hold keeps runagent from starting
-        it again, see stop_session()."""
+    def podman(self, *args, check=True, stderr=None, timeout=None):
+        """Run rootless Podman for the module"""
         return subprocess.run(["runagent", "-m", self.mid, "podman", *args],
-            stdout=subprocess.PIPE, stderr=stderr, text=True, check=check)
+            stdout=subprocess.PIPE, stderr=stderr, text=True, check=check, timeout=timeout)
 
-    def hold_is_loaded(self):
-        """Return True if systemd has loaded the drop-in that keeps the
-        user manager stopped while the holder unit is active."""
-        proc = subprocess.run(["systemctl", "show", "-P", "DropInPaths", f"user@{self.uid}.service"],
-            stdout=subprocess.PIPE, text=True)
-        return "/40-hold.conf" in proc.stdout
+    def user_systemctl(self, *args, check=True):
+        """Run systemctl in the user manager of the module"""
+        return subprocess.run(["runagent", "-m", self.mid, "systemctl", "--user", *args],
+            stdout=subprocess.PIPE, text=True, check=check)
 
     def inspect_volume(self):
         proc = self.podman("volume", "inspect", self.vol, check=False, stderr=subprocess.DEVNULL)
@@ -349,13 +338,14 @@ class VolumeMove:
             return []
         return [pid for pid in pids if pid != props.get("MainPID")]
 
-    def lock_backup(self):
+    def lock_backup(self, wait=0):
         """Take the module-backup lock, shared with module-backup and the
         update-module action, and keep it until the process exits. The
         backup runs outside the agent service, so agent_busy_pids()
         does not see it. While the lock is held, a backup that starts
         exits at once and the node run-backup command retries it later.
-        Return False if the lock is held by someone else."""
+        Retry for up to "wait" seconds. Return False if the lock is
+        held by someone else."""
         if not hasattr(self, "backup_lock_fd"):
             lock_path = self.home / ".config/state/.module-backup.lock"
             fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o644)
@@ -363,56 +353,72 @@ class VolumeMove:
             # open the file if we create it
             os.fchown(fd, self.uid, self.gid)
             self.backup_lock_fd = fd
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(self.backup_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return True
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(3)
+
+    def stop_lock_holders(self):
+        """Terminate the processes that hold the module-backup lock, for
+        example a backup started by the node run-backup command: it runs
+        outside the services stopped by stop_app()."""
+        st = os.fstat(self.backup_lock_fd)
+        file_id = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+        with open("/proc/locks") as flocks:
+            # Example: "1: FLOCK  ADVISORY  WRITE 1234 fd:01:5678 0 EOF".
+            # Waiters have a "->" field and are skipped
+            pids = {fields[4] for fields in map(str.split, flocks)
+                if len(fields) > 5 and fields[1] == "FLOCK" and fields[5] == file_id}
+        if pids:
+            _log(f"WARNING: terminating the backup lock holder of {self.mid} (PIDs {' '.join(sorted(pids))})")
+            subprocess.run(["kill", "-TERM", *sorted(pids)])
+
+    def stop_app(self, force=False):
+        """Stop the application, like the transfer-state action does: the
+        transfer-state.target isolation stops its services and timers.
+        Then stop also the agent, that the target keeps running: until
+        start_app(), new tasks for the module are refused, because their
+        submission checks that the agent is connected. Then wait for the
+        containers to stop."""
+        _log(f"stopping the services of {self.mid}")
+        self.stopped = True
+        self.user_systemctl("isolate", "transfer-state.target")
+        self.user_systemctl("stop", "agent.service", "*.timer")
+        timers = self.user_systemctl("list-units", "--type=timer", "--state=active", "--plain", "--no-legend").stdout.split()
+        if timers:
+            raise MoveVolumeError(f"cannot stop the timers of {self.mid}: {timers[0]}")
+        self.wait_containers(force)
+
+    def wait_containers(self, force=False):
+        """Wait up to 60 seconds for the module containers to stop: the
+        target isolation does not wait for them. Containers that run
+        without a service, for example started by an action, are left
+        running: refuse, or stop them with force."""
+        containers = self.podman("ps", "-q").stdout.split()
+        if not containers:
+            return
+        _log(f"waiting for the containers of {self.mid} to stop")
         try:
-            fcntl.flock(self.backup_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False
-        return True
+            self.podman("wait", *containers, check=False, stderr=subprocess.DEVNULL, timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
+        containers = self.podman("ps", "--format={{.Names}}").stdout.split()
+        if containers and not force:
+            raise MoveVolumeError(f"containers of {self.mid} are still running: {' '.join(containers)}. Retry later, or use --force to stop them anyway")
+        elif containers:
+            _log(f"WARNING: stopping the containers of {self.mid}: {' '.join(containers)}")
+            self.podman("stop", *containers)
 
-    def stop_session(self):
-        """Stop the user manager of the module, and keep its runtime
-        directory: rootless Podman runs without the user manager. A
-        transient unit requires user-runtime-dir@.service, otherwise the
-        directory is removed with the user manager on some distros.
-        While the unit is active, its own runtime directory keeps the
-        user manager stopped, see user@.service.d/40-hold.conf: a PAM
-        session of the module user, like the one opened by runagent
-        for a backup, would start it again."""
-        _log(f"stopping the user session of {self.mid}")
-        # Stop the leftover of an interrupted run, if any
-        subprocess.run(["systemctl", "stop", self.holder], stderr=subprocess.DEVNULL)
-        subprocess.run(["systemd-run", "--quiet", "--collect", f"--unit={self.holder}",
-            "--service-type=oneshot", "--property=RemainAfterExit=yes",
-            f"--property=Requires=user-runtime-dir@{self.uid}.service",
-            f"--property=After=user-runtime-dir@{self.uid}.service",
-            f"--property=RuntimeDirectory=nethserver/user-hold/{self.uid}",
-            "true"], check=True)
-        self.offline = True
-        subprocess.run(["systemctl", "stop", f"user@{self.uid}.service"], check=True)
-        self.cleanup_runtime()
-
-    def cleanup_runtime(self):
-        """Reset the runtime state of rootless Podman, as if the node was
-        rebooted: the next Podman run refreshes its state from scratch.
-        The runtime directory is recreated empty by its unit."""
-        subprocess.run(["pkill", "-KILL", "-U", str(self.uid)])
-        for _ in range(50):
-            if subprocess.run(["pgrep", "-U", str(self.uid)], stdout=subprocess.DEVNULL).returncode != 0:
-                break
-            time.sleep(0.1)
-        subprocess.run(["systemctl", "restart", f"user-runtime-dir@{self.uid}.service"], check=True)
-        subprocess.run(["rm", "-f", f"/dev/shm/libpod_rootless_lock_{self.uid}"], check=True)
-
-    def start_session(self):
-        _log(f"starting the user session of {self.mid}")
-        try:
-            self.cleanup_runtime()
-        finally:
-            # Release the hold. The user manager start recreates the
-            # runtime directory, if it is removed with the holder
-            subprocess.run(["systemctl", "stop", self.holder])
-        self.offline = False
-        subprocess.run(["systemctl", "start", f"user@{self.uid}.service"], check=True)
+    def start_app(self):
+        """Start the application again: services, timers and agent"""
+        _log(f"starting the services of {self.mid}")
+        self.user_systemctl("isolate", "default.target")
+        self.stopped = False
 
     def recreate_volume(self):
         # Remove also stopped containers that still refer to the volume:
@@ -471,8 +477,6 @@ class VolumeMove:
         self.check_space()
         self.prepare_destination()
         self.rsync_image() # pull it now, to keep downtime short
-        if not self.hold_is_loaded():
-            raise MoveVolumeError("user@.service.d/40-hold.conf is not loaded. Run systemctl daemon-reload and retry")
         backup_locked = self.lock_backup()
         if not backup_locked:
             if not force:
@@ -494,14 +498,13 @@ class VolumeMove:
         self.stage = "started"
         _catch_signals()
         try:
-            self.stop_session()
-            # The lock holder has been killed with the user session:
-            # take the lock now, so a backup or an update cannot start
-            # while the volume is moved
-            if not backup_locked and not self.lock_backup():
-                raise MoveVolumeError(f"cannot take the backup lock of {self.mid}")
-            # Check rootless Podman works without the user session,
-            # before touching the volume
+            self.stop_app(force)
+            # With force, stop the lock holder and take the lock, so a
+            # backup or an update cannot start while the volume is moved
+            if not backup_locked:
+                self.stop_lock_holders()
+                if not self.lock_backup(wait=30):
+                    raise MoveVolumeError(f"cannot take the backup lock of {self.mid}")
             self.podman("volume", "inspect", self.vol)
             self.rsync(final=True, progress_range=(10, 85))
             # Move the old data aside: it is instant, on the same filesystem
@@ -524,8 +527,8 @@ class VolumeMove:
             raise
         finally:
             _ignore_signals()
-            if self.offline:
-                self.start_session()
+            if self.stopped:
+                self.start_app()
             _catch_signals()
         _log(f"volume {self.vol} of {self.mid} moved to {self.target}. Downtime {time.monotonic() - tstart:.1f}s")
         self.remove_in_background(trash)
