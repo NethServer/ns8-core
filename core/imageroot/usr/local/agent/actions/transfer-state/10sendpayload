@@ -10,7 +10,6 @@ import sys
 import json
 import agent
 import os
-import re
 
 request = json.load(sys.stdin)
 address = request['address']
@@ -38,12 +37,7 @@ if os.geteuid() != 0:
         fpout.write(' '.join(list_enabled_units('default.target')) + '\n')
 
     with open('timers-target.clone-module', 'w') as fpout:
-        tlist = []
-        for unit in list_enabled_units('timers.target'):
-            if re.fullmatch(r"backup[0-9]+\.timer", unit):
-                continue # remove backup timers
-            tlist.append(unit)
-        fpout.write(' '.join(tlist) + '\n')
+        fpout.write(' '.join(list_enabled_units('timers.target')) + '\n')
 
 errors = 0
 os.environ['RSYNC_PASSWORD'] = password
