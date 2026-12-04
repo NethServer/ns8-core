@@ -4,6 +4,7 @@ Wants=refresh-node-info.service
 Wants=refresh-container-metrics.service
 Wants=refresh-volume-metrics.timer
 Wants=refresh-module-metrics.timer
+Wants=refresh-userdomain-metrics.timer
 
 [Service]
 Type=forking

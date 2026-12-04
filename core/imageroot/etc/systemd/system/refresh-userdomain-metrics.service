@@ -1,0 +1,13 @@
+[Unit]
+Description=User domain provider probe
+After=node_exporter.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/nethserver/node/state
+# Keep the job with low prio to avoid hammering an already loaded machine
+Nice=10
+ExecStart=runagent -m node refresh-userdomain-metrics
+# Safety net, above the 40s probe deadline and below the 2 minutes interval
+TimeoutStartSec=50s
+SyslogIdentifier=%N
