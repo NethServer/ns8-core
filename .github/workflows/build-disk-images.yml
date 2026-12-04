@@ -127,6 +127,42 @@ jobs:
           sha256sum $(basename ${{ steps.qcow2.outputs.path }}) > ../CHECKSUM
           sha256sum $(basename ${{ steps.vmdk.outputs.path }}) >> ../CHECKSUM
           cat ../CHECKSUM
+      - name: Report image sizes
+        # Compare the new images with the published ones before the upload
+        # overwrites them. The objects are public: no credentials needed.
+        env:
+          QCOW2_PATH: ${{ steps.qcow2.outputs.path }}
+          VMDK_PATH: ${{ steps.vmdk.outputs.path }}
+          BASE_URL: https://ns8.ams3.digitaloceanspaces.com/ns8-images
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          hsize() { numfmt --to=iec-i --suffix=B --format=%.1f "$1"; }
+          {
+            echo "### Disk image sizes"
+            echo
+            echo "| File | New | Old (published) | Change |"
+            echo "|---|---:|---:|---:|"
+            for f in "${QCOW2_PATH}" "${VMDK_PATH}"; do
+              name=$(basename "$f")
+              new=$(stat -c %s "$f")
+              old="" date=""
+              # Only a 200 response describes a published image
+              hdrs=$(curl -sI "${BASE_URL}/${name}" | tr -d '\r' || true)
+              if [[ "$hdrs" =~ ^HTTP/[0-9.]+\ 200 ]]; then
+                old=$(awk 'tolower($1)=="content-length:"{print $2}' <<<"$hdrs")
+                date=$(sed -n 's/^[Ll]ast-[Mm]odified: //p' <<<"$hdrs")
+              fi
+              if [ -n "$old" ]; then
+                diff=$((new - old))
+                pct=$(awk -v d="$diff" -v o="$old" 'BEGIN{printf "%+.1f%%", 100*d/o}')
+                sign=$([ "$diff" -lt 0 ] && echo "-" || echo "+")
+                echo "| \`${name}\` | $(hsize "$new") | $(hsize "$old") (${date}) | ${sign}$(hsize "${diff#-}") (${pct}) |"
+              else
+                echo "| \`${name}\` | $(hsize "$new") | n/a | n/a |"
+              fi
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload images
         if: ${{ !inputs.dry_run }}
         env:
