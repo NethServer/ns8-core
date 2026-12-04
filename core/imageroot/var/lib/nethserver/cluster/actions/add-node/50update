@@ -28,6 +28,7 @@ import agent.tasks
 import ipaddress
 import uuid
 import cluster.grants
+import cluster.vpn
 import semver
 
 # Action summary:
@@ -43,6 +44,7 @@ agent.assert_exp(public_key)
 endpoint = request['endpoint']
 agent.assert_exp(type(endpoint) is str)
 flags = request.get('flags', [])
+vpn_psk = request.get('vpn_psk', False) # the node can set a VPN preshared key
 worker_version = request.get('core_version', '0.0.0')
 
 #
@@ -107,12 +109,16 @@ ip_address = str(network.network_address + node_id)
 #
 # Store VPN settings of the new node
 #
-agent.assert_exp(rdb.hset(f'node/{node_id}/vpn', mapping={
+vpn_settings = {
     "public_key": public_key,
     "ip_address": ip_address,
     "destinations": "",
     "endpoint": endpoint,
-}) >= 0)
+}
+if vpn_psk:
+    vpn_preshared_key = cluster.vpn.ensure_psk(rdb)
+    vpn_settings["psk"] = "1"
+agent.assert_exp(rdb.hset(f'node/{node_id}/vpn', mapping=vpn_settings) >= 0)
 
 # Save node flags
 for flag in flags:
@@ -218,7 +224,7 @@ rdb.publish('cluster/event/vpn-changed', json.dumps({"node_id":node_id}))
 #
 # Return the new information to the caller
 #
-json.dump({
+response = {
     "node_id": node_id, # required to set up node agent
     "ip_address": ip_address, # required to set up wg0 device
     "leader_public_key": leader_public_key, # required for VPN auth
@@ -226,4 +232,7 @@ json.dump({
     "leader_ip_address": leader_ip_address, # required to rewrite /etc/hosts cluster-leader
     "leader_endpoint": leader_endpoint, # required to reach the VPN public endpoint
     "leader_core_version": leader_version, # for compatibility checks
-}, sys.stdout)
+}
+if vpn_psk:
+    response["vpn_preshared_key"] = vpn_preshared_key # required for VPN auth
+json.dump(response, sys.stdout)

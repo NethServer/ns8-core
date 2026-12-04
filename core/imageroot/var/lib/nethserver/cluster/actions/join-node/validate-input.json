@@ -59,6 +59,11 @@
                 "my.example.com:55820",
                 "1.2.3.4:55820"
             ]
+        },
+        "vpn_preshared_key": {
+            "title": "VPN preshared key",
+            "description": "Optional WireGuard preshared key of the cluster VPN, for the leader peer",
+            "type": "string"
         }
     }
 }

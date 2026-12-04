@@ -5,6 +5,37 @@
 
 import os
 import socket
+import subprocess
+
+PSK_PATH = '/etc/nethserver/wg0.psk'
+PSK_REDIS_KEY = 'private/nodes/vpn_psk'
+
+def write_psk(psk, path=PSK_PATH):
+    """Write the cluster VPN preshared key to a root-only file"""
+    fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600) # in case the file already existed
+    with os.fdopen(fd, 'w') as fpsk:
+        fpsk.write(psk + '\n')
+    os.rename(path + '.new', path)
+
+def read_psk(path=PSK_PATH):
+    """Return the cluster VPN preshared key from file, or an empty string"""
+    try:
+        with open(path) as fpsk:
+            return fpsk.read().strip()
+    except FileNotFoundError:
+        return ''
+
+def ensure_psk(rdb, path=PSK_PATH):
+    """Return the cluster VPN preshared key. Generate it if missing, and
+       store it both in Redis and in a root-only file. Leader only."""
+    psk = rdb.get(PSK_REDIS_KEY) or read_psk(path)
+    if not psk:
+        psk = subprocess.run(['wg', 'genpsk'], stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    if read_psk(path) != psk:
+        write_psk(psk, path)
+    rdb.setnx(PSK_REDIS_KEY, psk)
+    return psk
 
 def initialize_wgconf(ipaddr, listen_port=55820, peer=None):
     """Initialize wg0.conf to bootstrap the VPN link. The file is then
@@ -40,6 +71,8 @@ def initialize_wgconf(ipaddr, listen_port=55820, peer=None):
 
             wgconf.write(f"[Peer]\n")
             wgconf.write(f"PublicKey = {peer['public_key']}\n")
+            if peer.get('preshared_key'):
+                wgconf.write(f"PresharedKey = {peer['preshared_key']}\n")
             wgconf.write(f"AllowedIPs = {peer['ip_address']}\n")
             wgconf.write(f"PersistentKeepalive = 25\n")
             wgconf.write(f"Endpoint = {peer_ep_address}:{peer_port}\n")
