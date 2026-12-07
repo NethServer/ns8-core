@@ -1,0 +1,25 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "list-catalog input",
+    "$id": "http://schema.nethserver.org/cluster/list-catalog-input.json",
+    "description": "Input schema of the list-catalog action",
+    "examples": [
+        null,
+        {},
+        {
+            "force_refresh": true
+        }
+    ],
+    "type": [
+        "object",
+        "null"
+    ],
+    "properties": {
+        "force_refresh": {
+            "type": "boolean",
+            "default": false,
+            "description": "Bypass Redis cache and fetch the catalog again."
+        }
+    },
+    "additionalProperties": false
+}

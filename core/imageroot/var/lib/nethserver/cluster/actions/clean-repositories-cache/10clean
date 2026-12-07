@@ -24,6 +24,7 @@ import agent
 
 rdb = agent.redis_connect(privileged=True)
 
-# Remove all repository cache
+# Remove all repository cache and app discovery catalog cache
 for m in rdb.scan_iter('cluster/repository_cache/*'):
     rdb.delete(m)
+rdb.delete('cluster/catalog_cache')

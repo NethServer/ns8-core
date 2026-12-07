@@ -1,0 +1,30 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "set-app-catalog input",
+    "$id": "http://schema.nethserver.org/cluster/set-app-catalog-input.json",
+    "description": "Input schema of the set-app-catalog action",
+    "examples": [
+        {
+            "enabled": true,
+            "url": "https://nethserver.github.io/ns8-apps/catalog.json"
+        },
+        {
+            "enabled": false
+        }
+    ],
+    "type": "object",
+    "required": [
+        "enabled"
+    ],
+    "properties": {
+        "enabled": {
+            "type": "boolean",
+            "description": "Enable or disable the community app discovery catalog."
+        },
+        "url": {
+            "type": "string",
+            "description": "Optional custom HTTPS URL of catalog.json. Empty string resets to default."
+        }
+    },
+    "additionalProperties": false
+}

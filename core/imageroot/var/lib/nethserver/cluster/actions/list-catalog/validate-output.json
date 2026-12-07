@@ -1,0 +1,144 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "list-catalog output",
+    "$id": "http://schema.nethserver.org/cluster/list-catalog-output.json",
+    "description": "Output schema of the list-catalog action",
+    "type": "object",
+    "required": [
+        "enabled",
+        "url",
+        "default_url",
+        "subscription_is_active",
+        "leader_core_version",
+        "generated_at",
+        "fetch_error",
+        "forges",
+        "apps"
+    ],
+    "properties": {
+        "enabled": {
+            "type": "boolean"
+        },
+        "url": {
+            "type": "string"
+        },
+        "default_url": {
+            "type": "string"
+        },
+        "subscription_is_active": {
+            "type": "boolean"
+        },
+        "leader_core_version": {
+            "type": "string"
+        },
+        "generated_at": {
+            "type": ["string", "null"]
+        },
+        "fetch_error": {
+            "type": "string"
+        },
+        "forges": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "url",
+                    "kind",
+                    "configured",
+                    "enabled",
+                    "testing",
+                    "local_name",
+                    "suggested_repo_name"
+                ],
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "url": { "type": "string" },
+                    "alt_url": { "type": ["string", "null"] },
+                    "kind": { "type": "string" },
+                    "repo": { "type": ["string", "null"] },
+                    "app_count": { "type": "integer" },
+                    "homepage": { "type": ["string", "null"] },
+                    "configured": { "type": "boolean" },
+                    "enabled": { "type": "boolean" },
+                    "testing": { "type": "boolean" },
+                    "local_name": { "type": ["string", "null"] },
+                    "suggested_repo_name": { "type": "string" }
+                }
+            }
+        },
+        "apps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "categories", "official", "variants"],
+                "properties": {
+                    "id": { "type": "string" },
+                    "categories": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
+                    "official": { "type": "boolean" },
+                    "stars": { "type": ["integer", "null"] },
+                    "variants": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "developer",
+                                "forges",
+                                "kind",
+                                "certification_level",
+                                "rootfull",
+                                "min_core_ok",
+                                "blocked_by_subscription",
+                                "testing_only",
+                                "installed"
+                            ],
+                            "properties": {
+                                "module_id": { "type": "string" },
+                                "forges": {
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                },
+                                "kind": { "type": "string" },
+                                "developer": { "type": "string" },
+                                "name": { "type": ["string", "null"] },
+                                "description": { "type": "object" },
+                                "about": { "type": ["string", "null"] },
+                                "authors": { "type": "array" },
+                                "categories": {
+                                    "type": "array",
+                                    "items": { "type": "string" }
+                                },
+                                "code_url": { "type": ["string", "null"] },
+                                "docs": { "type": "object" },
+                                "logo": { "type": ["string", "null"] },
+                                "screenshots": { "type": "array" },
+                                "versions": { "type": "array" },
+                                "stable": { "type": ["string", "null"] },
+                                "testing": { "type": ["string", "null"] },
+                                "min_core": { "type": ["string", "null"] },
+                                "tech": { "type": ["object", "null"] },
+                                "source": { "type": ["string", "null"] },
+                                "stars": { "type": ["integer", "null"] },
+                                "pushed_at": { "type": ["string", "null"] },
+                                "archived": { "type": "boolean" },
+                                "checks": { "type": "object" },
+                                "released_at": { "type": ["string", "null"] },
+                                "certification_level": { "type": "integer" },
+                                "rootfull": { "type": "boolean" },
+                                "min_core_ok": { "type": "boolean" },
+                                "blocked_by_subscription": { "type": "boolean" },
+                                "testing_only": { "type": "boolean" },
+                                "installed": { "type": "array" }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

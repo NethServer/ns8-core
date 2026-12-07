@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (C) 2026 Nethesis S.r.l.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+import json
+import sys
+
+import agent
+import cluster.catalog
+
+raw_input = sys.stdin.read().strip()
+request = (json.loads(raw_input) if raw_input else None) or {}
+force_refresh = bool(request.get("force_refresh", False))
+
+rdb = agent.redis_connect(privileged=True)
+catalog = cluster.catalog.list_catalog(rdb, force_refresh=force_refresh)
+json.dump(catalog, fp=sys.stdout)
