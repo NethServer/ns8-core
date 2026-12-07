@@ -773,13 +773,15 @@ export default {
     updateInstance(instance, isUpdatingToTestingVersion = false) {
       this.instanceToUpdate = instance;
       this.isUpdatingToTestingVersion = isUpdatingToTestingVersion;
-      this.app = this.appUpdates.find(
-        (app) => app.id === instance.appInfoData.id
-      );
+      this.app =
+        instance.appInfoData ||
+        this.appUpdates.find((app) => app.source === instance.source);
       this.isShownUpdateModal = true;
     },
     isTestingUpdateAvailable(instance) {
-      const app = this.appUpdates.find((a) => a.id === instance.appInfoData.id);
+      const app =
+        instance.appInfoData ||
+        this.appUpdates.find((a) => a.source === instance.source);
 
       if (!app || !app.updates) {
         return false;
@@ -1062,6 +1064,12 @@ export default {
             ui_note: installedData.ui_note || "",
             version: installedData.version || "",
             update: installedData.update || "",
+            source: item.source || moduleData.source || "",
+            repository: item.repository || null,
+            repository_missing: Boolean(item.repository_missing),
+            effective_repository: item.effective_repository || null,
+            version_track: item.version_track || "",
+            available_versions: item.available_versions || [],
             automatic_updates: item.automatic_updates,
             appInfoData: moduleData, // needed for clone/move/info modals
           });

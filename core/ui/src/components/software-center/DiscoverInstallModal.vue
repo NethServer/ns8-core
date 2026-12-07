@@ -298,15 +298,20 @@ export default {
         },
       });
 
+      const addData = {
+        name: this.repoName,
+        url: targetUrl,
+        status: true,
+        testing: this.needsTestingOptIn ? this.testingAccepted : false,
+      };
+      if (typeof this.forge.suggested_priority === "number") {
+        addData.priority = this.forge.suggested_priority;
+      }
+
       const res = await to(
         this.createClusterTask({
           action: taskAction,
-          data: {
-            name: this.repoName,
-            url: targetUrl,
-            status: true,
-            testing: this.needsTestingOptIn ? this.testingAccepted : false,
-          },
+          data: addData,
           extra: {
             title: this.$t("action." + taskAction),
             description: this.$t("common.processing"),
@@ -353,6 +358,9 @@ export default {
             name: this.forge.local_name,
             status: true,
             testing: enableTesting,
+            ...(typeof this.forge.priority === "number"
+              ? { priority: this.forge.priority }
+              : {}),
           },
           extra: {
             title: this.$t("settings_sw_repositories.enable_repository", {
@@ -378,6 +386,7 @@ export default {
         this.$emit("readyToInstall", {
           app: this.app,
           variant: this.variant,
+          repository: this.effectiveRepoName,
         });
       };
 

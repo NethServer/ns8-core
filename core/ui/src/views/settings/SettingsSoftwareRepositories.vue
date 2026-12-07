@@ -251,6 +251,17 @@
                   }}</cv-data-table-cell>
                   <cv-data-table-cell>
                     <cv-tag
+                      kind="gray"
+                      :label="
+                        String(
+                          typeof row.priority === 'number' ? row.priority : 50
+                        )
+                      "
+                      class="no-margin"
+                    ></cv-tag>
+                  </cv-data-table-cell>
+                  <cv-data-table-cell>
+                    <cv-tag
                       v-if="row.status"
                       kind="green"
                       :label="$t('common.enabled')"
@@ -265,6 +276,17 @@
                   </cv-data-table-cell>
                   <cv-data-table-cell class="table-overflow-menu-cell">
                     <cv-overflow-menu flip-menu class="table-overflow-menu">
+                      <cv-overflow-menu-item
+                        @click="showEditRepoModal(row)"
+                        :disabled="loading.editRepository"
+                      >
+                        <NsMenuItem
+                          :icon="Edit20"
+                          :label="
+                            $t('settings_sw_repositories.edit_repository')
+                          "
+                        />
+                      </cv-overflow-menu-item>
                       <cv-overflow-menu-item
                         @click="toggleRepoStatus(row)"
                         :disabled="loading.editRepository"
@@ -375,6 +397,19 @@
             ref="url"
           >
           </cv-text-input>
+          <cv-text-input
+            type="text"
+            inputmode="numeric"
+            :label="$t('settings_sw_repositories.priority')"
+            :placeholder="
+              $t('settings_sw_repositories.priority_placeholder_auto')
+            "
+            :helper-text="$t('settings_sw_repositories.priority_helper')"
+            v-model.trim="newRepoPriority"
+            :invalid-message="error.priority ? $t(error.priority) : ''"
+            ref="priority"
+          >
+          </cv-text-input>
           <cv-toggle
             :label="$t('settings_sw_repositories.status')"
             value="statusValue"
@@ -397,6 +432,66 @@
       <template slot="primary-button">{{
         $t("settings_sw_repositories.create_repository")
       }}</template>
+    </NsModal>
+    <!-- edit repository modal (priority / testing / status) -->
+    <NsModal
+      size="default"
+      :visible="isShownEditRepoModal"
+      :isLoading="loading.editRepository"
+      :primary-button-disabled="loading.editRepository"
+      autoHideOff
+      @modal-hide-request="onEditRepoModalHideRequest"
+      @secondary-click="onEditRepoModalHideRequest"
+      @primary-click="saveEditedRepository"
+    >
+      <template slot="title">{{
+        $t("settings_sw_repositories.edit_repository_title", {
+          name: editRepo.name,
+        })
+      }}</template>
+      <template slot="content">
+        <cv-form @submit.prevent="saveEditedRepository">
+          <cv-text-input
+            type="text"
+            inputmode="numeric"
+            :label="$t('settings_sw_repositories.priority')"
+            :helper-text="$t('settings_sw_repositories.priority_helper')"
+            v-model.trim="editRepo.priority"
+            :invalid-message="error.editPriority ? $t(error.editPriority) : ''"
+            :disabled="loading.editRepository"
+            ref="editPriority"
+          />
+          <cv-toggle
+            :label="$t('settings_sw_repositories.status')"
+            value="editRepoStatus"
+            :form-item="true"
+            v-model="editRepo.status"
+            :disabled="loading.editRepository"
+          >
+            <template slot="text-left">{{ $t("common.disabled") }}</template>
+            <template slot="text-right">{{ $t("common.enabled") }}</template>
+          </cv-toggle>
+          <cv-toggle
+            :label="$t('settings_sw_repositories.testing')"
+            value="editRepoTesting"
+            :form-item="true"
+            v-model="editRepo.testing"
+            :disabled="loading.editRepository"
+          >
+            <template slot="text-left">{{ $t("common.disabled") }}</template>
+            <template slot="text-right">{{ $t("common.enabled") }}</template>
+          </cv-toggle>
+        </cv-form>
+        <NsInlineNotification
+          v-if="error.alterRepository"
+          kind="error"
+          :title="$t('action.alter-repository')"
+          :description="error.alterRepository"
+          :showCloseButton="false"
+        />
+      </template>
+      <template slot="secondary-button">{{ $t("common.cancel") }}</template>
+      <template slot="primary-button">{{ $t("common.save") }}</template>
     </NsModal>
     <BrowseCommunityRepositoriesModal
       :isShown="isShownBrowseForgesModal"
@@ -446,7 +541,15 @@ export default {
       },
       repositories: [],
       tablePage: [],
-      tableColumns: ["name", "url", "status"],
+      tableColumns: ["name", "url", "priority", "status"],
+      newRepoPriority: "",
+      isShownEditRepoModal: false,
+      editRepo: {
+        name: "",
+        priority: "50",
+        status: true,
+        testing: false,
+      },
       repoToDelete: null,
       isShownBrowseForgesModal: false,
       catalogLoaded: false,
@@ -468,6 +571,8 @@ export default {
       error: {
         name: "",
         url: "",
+        priority: "",
+        editPriority: "",
         catalogUrl: "",
         listCatalog: "",
         listRepositories: "",
@@ -618,7 +723,102 @@ export default {
     clearCreateRepoErrors() {
       this.error.name = "";
       this.error.url = "";
+      this.error.priority = "";
       this.error.addRepository = "";
+    },
+    parsePriority(raw) {
+      if (raw === "" || raw === null || typeof raw === "undefined") {
+        return null;
+      }
+      if (!/^\d+$/.test(String(raw).trim())) {
+        return NaN;
+      }
+      const num = parseInt(String(raw).trim(), 10);
+      if (num < 0 || num > 1000) {
+        return NaN;
+      }
+      return num;
+    },
+    onEditRepoModalHideRequest() {
+      if (this.loading.editRepository) {
+        return;
+      }
+      this.isShownEditRepoModal = false;
+    },
+    showEditRepoModal(repo) {
+      this.error.editPriority = "";
+      this.error.alterRepository = "";
+      this.editRepo = {
+        name: repo.name,
+        priority: String(
+          typeof repo.priority === "number" ? repo.priority : 50
+        ),
+        status: Boolean(repo.status),
+        testing: Boolean(repo.testing),
+      };
+      this.isShownEditRepoModal = true;
+    },
+    async saveEditedRepository() {
+      this.error.editPriority = "";
+      this.error.alterRepository = "";
+      const parsedPrio = this.parsePriority(this.editRepo.priority);
+      if (parsedPrio === null || Number.isNaN(parsedPrio)) {
+        this.error.editPriority = "settings_sw_repositories.invalid_priority";
+        this.focusElement("editPriority");
+        return;
+      }
+
+      this.loading.editRepository = true;
+      const taskAction = "alter-repository";
+      const eventId = this.getUuid();
+
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        aborted: () => {
+          this.loading.editRepository = false;
+          this.error.alterRepository = this.$t("error.generic_error");
+        },
+        validationFailed: (validationErrors) => {
+          this.loading.editRepository = false;
+          const first = validationErrors && validationErrors[0];
+          if (first && first.parameter === "priority") {
+            this.error.editPriority =
+              "settings_sw_repositories.invalid_priority";
+            this.focusElement("editPriority");
+          } else {
+            this.error.alterRepository = this.$t("error.generic_error");
+          }
+        },
+        completed: () => {
+          this.loading.editRepository = false;
+          this.isShownEditRepoModal = false;
+          this.listRepositories();
+          this.listCatalog();
+        },
+      });
+
+      const res = await to(
+        this.createClusterTask({
+          action: taskAction,
+          data: {
+            name: this.editRepo.name,
+            status: Boolean(this.editRepo.status),
+            testing: Boolean(this.editRepo.testing),
+            priority: parsedPrio,
+          },
+          extra: {
+            title: this.$t("settings_sw_repositories.edit_repository_title", {
+              name: this.editRepo.name,
+            }),
+            description: this.$t("common.processing"),
+            eventId,
+          },
+        })
+      );
+      if (res[0]) {
+        cleanup();
+        this.loading.editRepository = false;
+        this.error.alterRepository = this.getErrorMessage(res[0]);
+      }
     },
     onCommunityRepositoryChanged() {
       this.listRepositories();
@@ -636,7 +836,12 @@ export default {
       for (const validationError of validationErrors) {
         const param = validationError.parameter;
         // set i18n error message
-        this.error[param] = "settings_sw_repositories." + validationError.error;
+        if (param === "priority") {
+          this.error.priority = "settings_sw_repositories.invalid_priority";
+        } else {
+          const key = "settings_sw_repositories." + validationError.error;
+          this.error[param] = this.$te(key) ? key : "error.generic_error";
+        }
 
         if (!focusAlreadySet) {
           this.focusElement(param);
@@ -646,6 +851,7 @@ export default {
     },
     showCreateRepoModal() {
       this.clearCreateRepoErrors();
+      this.newRepoPriority = "";
       this.q.isShownCreateRepoModal = true;
     },
     async listRepositories() {
@@ -678,8 +884,23 @@ export default {
       }
     },
     listRepositoriesCompleted(taskContext, taskResult) {
-      const repositories = taskResult.output;
-      this.repositories = repositories.sort(this.sortByProperty("name"));
+      const repositories = taskResult.output || [];
+      this.repositories = repositories.sort((a, b) => {
+        const pa = typeof a.priority === "number" ? a.priority : 50;
+        const pb = typeof b.priority === "number" ? b.priority : 50;
+        if (pb !== pa) {
+          return pb - pa;
+        }
+        const na = String(a.name || "");
+        const nb = String(b.name || "");
+        if (nb > na) {
+          return 1;
+        }
+        if (nb < na) {
+          return -1;
+        }
+        return 0;
+      });
       this.loading.repositories = false;
     },
     validateNewRepository() {
@@ -693,6 +914,12 @@ export default {
 
       if (!this.q.newRepoUrl) {
         this.error.url = "common.required";
+        isValidationOk = false;
+      }
+
+      const parsedPrio = this.parsePriority(this.newRepoPriority);
+      if (parsedPrio !== null && Number.isNaN(parsedPrio)) {
+        this.error.priority = "settings_sw_repositories.invalid_priority";
         isValidationOk = false;
       }
 
@@ -732,14 +959,20 @@ export default {
         this.addRepositoryCompleted
       );
 
+      const parsedPriority = this.parsePriority(this.newRepoPriority);
+      const payload = {
+        name: this.q.newRepoName,
+        url: this.q.newRepoUrl,
+        status: this.q.isNewRepoEnabled,
+      };
+      if (parsedPriority !== null && !Number.isNaN(parsedPriority)) {
+        payload.priority = parsedPriority;
+      }
+
       const res = await to(
         this.createClusterTask({
           action: taskAction,
-          data: {
-            name: this.q.newRepoName,
-            url: this.q.newRepoUrl,
-            status: this.q.isNewRepoEnabled,
-          },
+          data: payload,
           extra: {
             title: this.$t("action." + taskAction),
             isNotificationHidden: true,
@@ -779,20 +1012,23 @@ export default {
       this.loading.editRepository = true;
       this.error.alterRepository = "";
       const taskAction = "alter-repository";
+      const eventId = this.getUuid();
 
-      // register to task validation
-      this.$root.$off(taskAction + "-validation-ok");
-      this.$root.$once(
-        taskAction + "-validation-ok",
-        this.alterRepositoryValidationOk
-      );
-
-      // register to task completion
-      this.$root.$off(taskAction + "-completed");
-      this.$root.$once(
-        taskAction + "-completed",
-        this.alterRepositoryCompleted
-      );
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        aborted: () => {
+          this.loading.editRepository = false;
+          this.error.alterRepository = this.$t("error.generic_error");
+        },
+        validationFailed: () => {
+          this.loading.editRepository = false;
+          this.error.alterRepository = this.$t("error.generic_error");
+        },
+        completed: () => {
+          this.loading.editRepository = false;
+          this.listRepositories();
+          this.listCatalog();
+        },
+      });
 
       const notificationTitle = repo.status
         ? this.$t("settings_sw_repositories.disable_repository", {
@@ -809,16 +1045,21 @@ export default {
             name: repo.name,
             status: !repo.status,
             testing: Boolean(repo.testing),
+            ...(typeof repo.priority === "number"
+              ? { priority: repo.priority }
+              : {}),
           },
           extra: {
             title: notificationTitle,
             description: this.$t("common.processing"),
+            eventId,
           },
         })
       );
       const err = res[0];
 
       if (err) {
+        cleanup();
         console.error(`error creating task ${taskAction}`, err);
         this.error.alterRepository = this.getErrorMessage(err);
         this.loading.editRepository = false;
@@ -828,6 +1069,7 @@ export default {
     addRepositoryCompleted() {
       this.q.newRepoName = "";
       this.q.newRepoUrl = "";
+      this.newRepoPriority = "";
       this.q.isNewRepoEnabled = true;
       this.listRepositories();
       this.listCatalog();

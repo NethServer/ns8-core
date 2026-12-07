@@ -102,12 +102,16 @@
             <NsButton
               kind="secondary"
               :icon="Download20"
-              :disabled="!app.versions.length"
+              :disabled="!hasInstallableVersion"
               @click="installInstance()"
               >{{ $t("software_center.install_new_instance") }}
             </NsButton>
             <cv-interactive-tooltip
-              v-if="app.no_version_reason && app.no_version_reason.message"
+              v-if="
+                !hasInstallableVersion &&
+                app.no_version_reason &&
+                app.no_version_reason.message
+              "
               alignment="center"
               direction="bottom"
               class="info mg-left-sm"
@@ -144,19 +148,23 @@
             </div>
           </cv-column>
         </template>
-        <cv-column v-else-if="!app.installed.length">
+        <cv-column v-else-if="!app || !app.installed.length">
           <NsEmptyState :title="$t('software_center.no_instance_installed')">
             <template #description>
-              <div class="inline-flex items-center">
+              <div v-if="app" class="inline-flex items-center">
                 <NsButton
                   kind="primary"
                   :icon="Download20"
-                  :disabled="!app.versions.length"
+                  :disabled="!hasInstallableVersion"
                   @click="installInstance()"
                   >{{ $t("software_center.install_new_instance") }}
                 </NsButton>
                 <cv-interactive-tooltip
-                  v-if="app.no_version_reason && app.no_version_reason.message"
+                  v-if="
+                    !hasInstallableVersion &&
+                    app.no_version_reason &&
+                    app.no_version_reason.message
+                  "
                   alignment="center"
                   direction="bottom"
                   class="info mg-left-sm"
@@ -237,6 +245,29 @@
                     <NsMenuItem
                       :icon="Upgrade20"
                       :label="$t('software_center.update_to_testing_version')"
+                    />
+                  </cv-overflow-menu-item>
+                  <!-- manual version selection (e.g. switch subversion or cross track) -->
+                  <cv-overflow-menu-item
+                    v-if="
+                      !isStableUpdateAvailable(app, instance) &&
+                      hasSelectableVersions(app, instance)
+                    "
+                    :disabled="isUpdateInProgress"
+                    @click="updateInstance(instance, false)"
+                  >
+                    <NsMenuItem
+                      :icon="Upgrade20"
+                      :label="$t('software_center.select_version')"
+                    />
+                  </cv-overflow-menu-item>
+                  <!-- repository pin & version track policy -->
+                  <cv-overflow-menu-item
+                    @click="showModulePolicyModal(instance)"
+                  >
+                    <NsMenuItem
+                      :icon="Settings20"
+                      :label="$t('software_center.module_policy_action')"
                     />
                   </cv-overflow-menu-item>
                   <cv-overflow-menu-item
@@ -342,6 +373,45 @@
                     >
                   </div>
                   <div
+                    v-if="
+                      instance.repository ||
+                      instance.effective_repository ||
+                      instance.version_track
+                    "
+                    class="row policy-tags"
+                  >
+                    <cv-tag
+                      v-if="instance.repository_missing && instance.repository"
+                      kind="red"
+                      :label="
+                        $t('software_center.repository_missing_tag', {
+                          repository: instance.repository,
+                        })
+                      "
+                      class="no-margin"
+                    />
+                    <cv-tag
+                      v-else-if="
+                        instance.repository || instance.effective_repository
+                      "
+                      kind="gray"
+                      :label="
+                        $t('software_center.repository_tag', {
+                          repository:
+                            instance.repository ||
+                            instance.effective_repository,
+                        })
+                      "
+                      class="no-margin"
+                    />
+                    <cv-tag
+                      v-if="instance.version_track"
+                      kind="blue"
+                      :label="formatVersionTrackTag(instance.version_track)"
+                      class="no-margin"
+                    />
+                  </div>
+                  <div
                     v-if="isStableUpdateAvailable(app, instance)"
                     class="row"
                   >
@@ -415,6 +485,13 @@
       :isUpdatingToTestingVersion="isUpdatingToTestingVersion"
       @hide="isShownUpdateModal = false"
       @updateCompleted="onUpdateCompleted"
+    />
+    <ModulePolicyModal
+      :isShown="isShownModulePolicyModal"
+      :app="app"
+      :instance="instanceForPolicy"
+      @close="isShownModulePolicyModal = false"
+      @policyUpdated="listModules"
     />
     <!-- automatic updates modal -->
     <AutomaticUpdatesModal
@@ -491,6 +568,7 @@ import {
 import { mapState, mapActions } from "vuex";
 import CloneOrMoveAppModal from "@/components/software-center/CloneOrMoveAppModal";
 import UpdateAppModal from "../components/software-center/UpdateAppModal";
+import ModulePolicyModal from "../components/software-center/ModulePolicyModal.vue";
 import SetInstanceLabelModal from "@/components/software-center/SetInstanceLabelModal.vue";
 import RestartModuleModal from "@/components/software-center/RestartModuleModal.vue";
 import Information16 from "@carbon/icons-vue/es/information/16";
@@ -504,6 +582,7 @@ export default {
     InstallAppModal,
     CloneOrMoveAppModal,
     UpdateAppModal,
+    ModulePolicyModal,
     Information16,
     SetInstanceLabelModal,
     RestartModuleModal,
@@ -524,6 +603,7 @@ export default {
       // you have 10 seconds to cancel "Update core" and "Update all apps"
       UPDATE_DELAY: 10000,
       appName: "",
+      appSource: "",
       app: null,
       PauseOutline20,
       PlayOutline20,
@@ -531,6 +611,8 @@ export default {
       applyUpdatesIsActive: false,
       isShownAutomaticUpdatesModal: false,
       instanceToToggleAutomaticUpdates: null,
+      isShownModulePolicyModal: false,
+      instanceForPolicy: null,
       isShownInstallModal: false,
       isShownEditInstanceLabel: false,
       isShownUninstallModal: false,
@@ -575,14 +657,33 @@ export default {
   },
   beforeRouteUpdate(to, from, next) {
     this.queryParamsToDataForCore(this, to.query);
+    this.app = null;
+    this.appName = to.params.appName;
+    this.appSource = to.query.source || "";
+    this.listModules();
     next();
   },
   created() {
     this.appName = this.$route.params.appName;
+    this.appSource = this.$route.query.source || "";
     this.listModules();
   },
   computed: {
     ...mapState(["favoriteApps", "clusterNodes", "isUpdateInProgress"]),
+    hasInstallableVersion() {
+      if (!this.app) {
+        return false;
+      }
+      if (Array.isArray(this.app.versions) && this.app.versions.length > 0) {
+        return true;
+      }
+      return (
+        Array.isArray(this.app.repositories) &&
+        this.app.repositories.some(
+          (r) => Array.isArray(r.versions) && r.versions.length > 0
+        )
+      );
+    },
     instanceToUninstallLabel() {
       if (!this.instanceToUninstall) {
         return "";
@@ -593,8 +694,10 @@ export default {
         : this.instanceToUninstall.id;
     },
     updatableInstancesIds() {
-      if (this.app) {
-        return this.app.updates.map((instance) => instance.id);
+      if (this.app && Array.isArray(this.app.updates)) {
+        return this.app.updates
+          .filter((instance) => Boolean(instance.update))
+          .map((instance) => instance.id);
       }
       return [];
     },
@@ -671,7 +774,10 @@ export default {
     listModulesCompleted(taskContext, taskResult) {
       this.loading.modules = false;
       let modules = taskResult.output;
-      let app = modules.find((module) => module.name === this.appName);
+      let app =
+        (this.appSource &&
+          modules.find((module) => module.source === this.appSource)) ||
+        modules.find((module) => module.name === this.appName);
 
       if (app) {
         app.installed.sort(this.sortModuleInstances());
@@ -736,6 +842,30 @@ export default {
       this.instanceToUpdate = instance;
       this.isUpdatingToTestingVersion = isUpdatingToTestingVersion;
       this.isShownUpdateModal = true;
+    },
+    showModulePolicyModal(instance) {
+      this.instanceForPolicy = instance;
+      this.isShownModulePolicyModal = true;
+    },
+    formatVersionTrackTag(track) {
+      if (!track) {
+        return "";
+      }
+      if (track.startsWith("=")) {
+        return this.$t("software_center.pinned_version_tag", {
+          version: track.slice(1),
+        });
+      }
+      return this.$t("software_center.version_track_tag", { track });
+    },
+    hasSelectableVersions(app, instance) {
+      if (!app || !instance || instance.repository_missing) {
+        return false;
+      }
+      return (
+        Array.isArray(instance.available_versions) &&
+        instance.available_versions.length > 0
+      );
     },
     addFavoriteCompleted() {
       this.$root.$emit("reloadAppDrawer");
@@ -1030,5 +1160,12 @@ export default {
 
 .actions {
   margin-top: $spacing-06;
+}
+
+.policy-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: $spacing-02;
 }
 </style>

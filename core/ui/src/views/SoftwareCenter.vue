@@ -512,7 +512,8 @@
     <InstallAppModal
       :isShown="isShownInstallModal"
       :app="appToInstall"
-      @close="isShownInstallModal = false"
+      :initialRepository="installModalInitialRepository"
+      @close="closeInstallModal"
       @installationCompleted="onInstallationCompleted"
     />
     <AutomaticUpdatesModal
@@ -605,6 +606,7 @@ export default {
       updateCoreTimeout: 0,
       isShownInstallModal: false,
       appToInstall: null,
+      installModalInitialRepository: "",
       isCoreUpdateAvailable: false,
       coreApp: null,
       applyUpdatesIsActive: false,
@@ -634,6 +636,7 @@ export default {
         forge: null,
       },
       pendingInstallSource: "",
+      pendingInstallRepository: "",
       pendingDeepLink: null,
       latestListModulesEventId: "",
       discoverNotice: null,
@@ -819,6 +822,7 @@ export default {
         this.error.listModules = this.getErrorMessage(err);
         this.loading.listModules = false;
         this.pendingInstallSource = "";
+        this.pendingInstallRepository = "";
         return;
       }
     },
@@ -828,6 +832,7 @@ export default {
       this.loading.listModules = false;
       this.loading.listCoreModules = false;
       this.pendingInstallSource = "";
+      this.pendingInstallRepository = "";
       this.error.listModules = this.$t("error.generic_error");
     },
     // List repositories to show the warning inline message in case some of them have testing switch turned on
@@ -877,10 +882,12 @@ export default {
       }
       if (this.pendingInstallSource) {
         const targetSource = this.pendingInstallSource;
+        const targetRepo = this.pendingInstallRepository;
         this.pendingInstallSource = "";
+        this.pendingInstallRepository = "";
         const matched = modules.find((m) => m.source === targetSource);
         if (matched) {
-          this.handoffToInstallModal(matched);
+          this.handoffToInstallModal(matched, targetRepo);
         } else {
           this.discoverNotice = {
             title: this.$t("software_center.discover_no_installable_version"),
@@ -1049,20 +1056,31 @@ export default {
       }
     },
     isAccountProviderApp(app) {
-      if (
-        app &&
-        app.versions &&
-        app.versions[0] &&
-        app.versions[0].labels &&
-        app.versions[0].labels["org.nethserver.flags"]
-      ) {
-        return app.versions[0].labels["org.nethserver.flags"].includes(
-          "account_provider"
-        );
+      if (!app) {
+        return false;
       }
-      return false;
+      const versionLists = [];
+      if (Array.isArray(app.versions)) {
+        versionLists.push(app.versions);
+      }
+      if (Array.isArray(app.repositories)) {
+        for (const repo of app.repositories) {
+          if (repo && Array.isArray(repo.versions)) {
+            versionLists.push(repo.versions);
+          }
+        }
+      }
+      return versionLists.some((versions) =>
+        versions.some(
+          (v) =>
+            v &&
+            v.labels &&
+            v.labels["org.nethserver.flags"] &&
+            v.labels["org.nethserver.flags"].includes("account_provider")
+        )
+      );
     },
-    handoffToInstallModal(localModule) {
+    handoffToInstallModal(localModule, initialRepo = "") {
       if (this.isAccountProviderApp(localModule)) {
         this.discoverNotice = {
           title: localModule.name,
@@ -1074,7 +1092,14 @@ export default {
         };
         return;
       }
-      if (!localModule.versions || !localModule.versions.length) {
+      const hasAnyVersion =
+        (Array.isArray(localModule.versions) &&
+          localModule.versions.length > 0) ||
+        (Array.isArray(localModule.repositories) &&
+          localModule.repositories.some(
+            (r) => Array.isArray(r.versions) && r.versions.length > 0
+          ));
+      if (!hasAnyVersion) {
         this.discoverNotice = {
           title: this.$t("software_center.discover_no_installable_version"),
           description:
@@ -1093,7 +1118,7 @@ export default {
         };
         return;
       }
-      this.openInstallModal(localModule);
+      this.openInstallModal(localModule, initialRepo);
     },
     onDiscoverNoticeAction() {
       if (this.discoverNotice && this.discoverNotice.route) {
@@ -1263,10 +1288,11 @@ export default {
           (m) => m.source === variant.source
         );
         if (localModule) {
-          this.handoffToInstallModal(localModule);
+          this.handoffToInstallModal(localModule, forge.local_name || "");
           return;
         }
         this.pendingInstallSource = variant.source;
+        this.pendingInstallRepository = forge.local_name || "";
         this.cleanRepositoriesCache();
         return;
       }
@@ -1280,9 +1306,10 @@ export default {
         };
       }
     },
-    onDiscoverReadyToInstall({ variant }) {
+    onDiscoverReadyToInstall({ variant, repository }) {
       this.discoverInstallModal.isShown = false;
       this.pendingInstallSource = variant.source;
+      this.pendingInstallRepository = repository || "";
       this.listRepositories();
       this.listModules();
       this.listCatalog(false);
@@ -1309,6 +1336,7 @@ export default {
         this.$router.push({
           name: "SoftwareCenterAppInstances",
           params: { appName: local.name },
+          query: local.source ? { source: local.source } : {},
         });
       } else {
         this.q.view = "installed";
@@ -1386,9 +1414,14 @@ export default {
       this.setUpdateInProgressInStore(false);
       this.listModules();
     },
-    openInstallModal(app) {
+    openInstallModal(app, initialRepo = "") {
       this.appToInstall = app;
+      this.installModalInitialRepository = initialRepo || "";
       this.isShownInstallModal = true;
+    },
+    closeInstallModal() {
+      this.isShownInstallModal = false;
+      this.installModalInitialRepository = "";
     },
     async cleanRepositoriesCache() {
       this.loading.cleanRepositoriesCache = true;
@@ -1430,6 +1463,7 @@ export default {
     cleanRepositoriesCacheAborted(taskResult, taskContext) {
       this.loading.cleanRepositoriesCache = false;
       this.pendingInstallSource = "";
+      this.pendingInstallRepository = "";
       console.error(`${taskContext.action} aborted`, taskResult);
     },
     cleanRepositoriesCacheCompleted() {

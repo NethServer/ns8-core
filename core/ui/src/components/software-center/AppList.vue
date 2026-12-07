@@ -31,11 +31,11 @@
       >
         <cv-tile
           v-for="(app, index) in apps"
-          :key="index"
+          :key="app.source || index"
           kind="standard"
           class="app"
           :light="light"
-          :id="app.id"
+          :id="app.source || app.id"
         >
           <div class="app-logo app-row">
             <a v-if="app.id !== 'core'" @click="showAppInfo(app)">
@@ -64,8 +64,13 @@
             }}</a>
             <span v-else>{{ app.name }}</span>
           </div>
-          <div v-if="app.id !== 'core'" class="app-row">
+          <div v-if="app.id !== 'core'" class="app-row app-meta-tags">
             <CertificationLevelBadge :level="app.certification_level" />
+            <NsTag
+              v-if="showRepoBadge(app)"
+              kind="gray"
+              :label="formatRepoBadge(app)"
+            />
           </div>
           <div
             v-if="app.categories && getApplicationCategories(app).length"
@@ -129,12 +134,16 @@
                 kind="secondary"
                 size="field"
                 :icon="Download20"
-                :disabled="!app.versions.length"
+                :disabled="!hasInstallableVersion(app)"
                 @click="installInstance(app)"
                 >{{ $t("software_center.install") }}</NsButton
               >
               <cv-interactive-tooltip
-                v-if="app.no_version_reason && app.no_version_reason.message"
+                v-if="
+                  !hasInstallableVersion(app) &&
+                  app.no_version_reason &&
+                  app.no_version_reason.message
+                "
                 alignment="center"
                 direction="bottom"
                 class="info mg-left-sm"
@@ -198,8 +207,54 @@ export default {
     coreApp() {
       return this.apps.find((app) => app.id == "core");
     },
+    duplicateNameSet() {
+      const counts = {};
+      for (const app of this.apps) {
+        if (app && app.name) {
+          const key = app.name.toLowerCase();
+          counts[key] = (counts[key] || 0) + 1;
+        }
+      }
+      return new Set(Object.keys(counts).filter((key) => counts[key] > 1));
+    },
   },
   methods: {
+    showRepoBadge(app) {
+      if (!app || !app.repository || app.repository === "__local__") {
+        return false;
+      }
+      if (app.name && this.duplicateNameSet.has(app.name.toLowerCase())) {
+        return true;
+      }
+      if (Array.isArray(app.repositories) && app.repositories.length > 1) {
+        return true;
+      }
+      return app.certification_level < 3;
+    },
+    formatRepoBadge(app) {
+      const extraCount =
+        Array.isArray(app.repositories) && app.repositories.length > 1
+          ? app.repositories.length - 1
+          : 0;
+      if (extraCount > 0) {
+        return `${app.repository} (+${extraCount})`;
+      }
+      return app.repository;
+    },
+    hasInstallableVersion(app) {
+      if (!app) {
+        return false;
+      }
+      if (Array.isArray(app.versions) && app.versions.length > 0) {
+        return true;
+      }
+      return (
+        Array.isArray(app.repositories) &&
+        app.repositories.some(
+          (r) => Array.isArray(r.versions) && r.versions.length > 0
+        )
+      );
+    },
     installInstance(app) {
       this.$emit("install", app);
     },
@@ -233,18 +288,33 @@ export default {
       this.$router.push({
         name: "SoftwareCenterAppInstances",
         params: { appName: app.name },
+        query: app.source ? { source: app.source } : {},
       });
     },
     isAccountProviderApp(app) {
-      if (
-        app.versions &&
-        app.versions[0] &&
-        app.versions[0].labels["org.nethserver.flags"]
-      ) {
-        const flags = app.versions[0].labels["org.nethserver.flags"];
-        return flags.includes("account_provider");
+      if (!app) {
+        return false;
       }
-      return false;
+      const versionLists = [];
+      if (Array.isArray(app.versions)) {
+        versionLists.push(app.versions);
+      }
+      if (Array.isArray(app.repositories)) {
+        for (const repo of app.repositories) {
+          if (repo && Array.isArray(repo.versions)) {
+            versionLists.push(repo.versions);
+          }
+        }
+      }
+      return versionLists.some((versions) =>
+        versions.some(
+          (v) =>
+            v &&
+            v.labels &&
+            v.labels["org.nethserver.flags"] &&
+            v.labels["org.nethserver.flags"].includes("account_provider")
+        )
+      );
     },
     showSoftwareCenterCoreApps() {
       this.$router.push("/software-center/core-apps");
@@ -280,6 +350,14 @@ export default {
 
 .app-name {
   font-weight: bold;
+}
+
+.app-meta-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: $spacing-02;
 }
 
 .app-categories {
