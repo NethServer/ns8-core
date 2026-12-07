@@ -99,3 +99,34 @@ for an example of a complete module metadata directory.
 
 The resulting `repodata.json` and the application directories can then be
 uploaded to a public website.
+
+## Community app discovery catalog
+
+To help administrators discover applications across official, NethForge, and
+community repositories without hunting for repository URLs manually, NS8
+supports a read-only discovery catalog (`catalog.json`, defaulting to
+`https://nethserver.github.io/ns8-apps/catalog.json`).
+
+Key points:
+
+- Catalog fetching runs server-side via the `list-catalog` cluster action and
+  is cached in Redis under `cluster/catalog_cache` for 3600 seconds (with a
+  60-second error backoff when unreachable).
+- `clean-repositories-cache` clears both `cluster/repository_cache/*` and
+  `cluster/catalog_cache`.
+- Configuration is stored in the `cluster/app_catalog` Redis HASH (`enabled`
+  and `url`) and managed with the `set-app-catalog` action:
+
+```bash
+api-cli run set-app-catalog --data '{"enabled": false}'
+api-cli run set-app-catalog --data '{"enabled": true, "url": "https://nethserver.github.io/ns8-apps/catalog.json"}'
+```
+
+- On clusters with an active subscription (`nscom` or `nsent`), discovery
+  defaults to **disabled (opt-in)** so no outbound requests are made unless an
+  administrator explicitly enables it.
+- Repositories added from the discovery catalog are prefixed with `00-` by
+  default (e.g., `00-stephdl`) so they sort below `default` and `nethforge`
+  under NS8's reverse-alphabetical priority rule.
+- Applications that only have testing releases require explicit opt-in consent
+  before enabling the `testing` flag on their repository.
