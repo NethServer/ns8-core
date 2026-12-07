@@ -36,6 +36,11 @@
             "description": "Force the module update even if the given `module_url` is already present in the local Podman storage,",
             "type": "boolean",
              "default": false
+        },
+        "version_track": {
+            "description": "Optional version update track to persist on each successfully updated instance (empty string clears the track).",
+            "type": "string",
+            "maxLength": 128
         }
     }
 }

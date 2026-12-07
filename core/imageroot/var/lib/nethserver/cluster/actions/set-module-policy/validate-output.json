@@ -1,0 +1,26 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "set-module-policy output",
+    "$id": "http://schema.nethserver.org/cluster/set-module-policy-output.json",
+    "description": "Output schema of the set-module-policy action.",
+    "type": "object",
+    "required": [
+        "instance",
+        "repository",
+        "version_track"
+    ],
+    "properties": {
+        "instance": {
+            "type": "string"
+        },
+        "repository": {
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "version_track": {
+            "type": "string"
+        }
+    }
+}

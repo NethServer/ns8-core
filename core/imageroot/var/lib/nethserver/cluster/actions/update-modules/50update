@@ -43,8 +43,11 @@ if is_automatic_run:
     updates = cluster.modules.filter_automatic_updates(rdb, updates)
 
 if 'modules' in request:
-    # Filter out non-matching modules:
-    updates = list(filter(lambda uo: uo['module'] in request['modules'], updates))
+    # Filter out non-matching modules (accept both short module name and full image source):
+    updates = list(filter(
+        lambda uo: uo['module'] in request['modules'] or uo['source'] in request['modules'],
+        updates,
+    ))
 
 if 'instances' in request:
     # Filter out non-matching instances:

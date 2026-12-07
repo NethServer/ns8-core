@@ -1,0 +1,44 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "set-module-policy input",
+    "$id": "http://schema.nethserver.org/cluster/set-module-policy-input.json",
+    "description": "Configure the pinned repository and version track policy of an installed module instance.",
+    "examples": [
+        {
+            "instance": "vaultwarden1",
+            "repository": "bls-isp",
+            "version_track": "1.x"
+        },
+        {
+            "instance": "glpi1",
+            "version_track": "=1.0.5"
+        },
+        {
+            "instance": "glpi1",
+            "repository": "",
+            "version_track": ""
+        }
+    ],
+    "type": "object",
+    "required": [
+        "instance"
+    ],
+    "properties": {
+        "instance": {
+            "type": "string",
+            "minLength": 2,
+            "description": "Module instance identifier (e.g. 'vaultwarden1')."
+        },
+        "repository": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Repository name to pin updates to. Empty string clears the repository pin."
+        },
+        "version_track": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Version update track: '' (latest compatible), '<major>.x', '<major>.<minor>.x', or '=<semver>' to pin."
+        }
+    },
+    "additionalProperties": false
+}

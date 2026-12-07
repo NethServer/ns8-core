@@ -34,7 +34,127 @@ import datetime
 import time
 import cluster.userdomains
 import copy
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+DEFAULT_PRIORITY_OFFICIAL = 100
+DEFAULT_PRIORITY_NETHFORGE = 80
+DEFAULT_PRIORITY_COMMUNITY = 50
+MIN_REPOSITORY_PRIORITY = 0
+MAX_REPOSITORY_PRIORITY = 1000
+
+MODULE_REPOSITORY_KEY = "cluster/module_repository"
+MODULE_VERSION_TRACK_KEY = "cluster/module_version_track"
+
+_MAJOR_TRACK_RE = re.compile(r"^(?:0|[1-9][0-9]*)\.x$", re.ASCII)
+_MINOR_TRACK_RE = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.x$", re.ASCII)
+
+
+def default_repository_priority(repo_name, repo_url=""):
+    """Return the default numeric priority for a repository (higher wins).
+
+    When repo_url is provided, official/NethForge tiers are trusted based on
+    authority hostname (or the built-in 'default' repo name for custom mirrors)
+    so untrusted community URLs cannot escalate priority via reserved names.
+    """
+    if repo_name == "__local__":
+        return 0
+    hostname = ""
+    if repo_url:
+        try:
+            hostname = (urllib.parse.urlparse(repo_url).hostname or "").lower()
+        except Exception:
+            hostname = ""
+        if hostname in ("distfeed.nethserver.org", "subscription.nethserver.com") or repo_name == "default":
+            return DEFAULT_PRIORITY_OFFICIAL
+        if hostname == "forge.nethserver.org":
+            return DEFAULT_PRIORITY_NETHFORGE
+        return DEFAULT_PRIORITY_COMMUNITY
+    if repo_name in ("default", "subscription"):
+        return DEFAULT_PRIORITY_OFFICIAL
+    if repo_name == "nethforge":
+        return DEFAULT_PRIORITY_NETHFORGE
+    return DEFAULT_PRIORITY_COMMUNITY
+
+
+def _resolve_effective_repo(pinned_repo, available_repo_names, primary_repo, has_sub):
+    """Resolve (effective_repo_name, repository_missing) for an instance.
+
+    Maps official repo transitions seamlessly in both 'latest' and 'managed' views:
+    - default -> subscription when a subscription is active
+    - subscription -> default after a subscription is terminated
+    Never falls back to another repository when an explicit pin is unavailable.
+    """
+    if pinned_repo:
+        if pinned_repo in available_repo_names:
+            return pinned_repo, False
+        if pinned_repo == "default" and has_sub and "subscription" in available_repo_names:
+            return "subscription", False
+        if pinned_repo == "subscription" and not has_sub and "default" in available_repo_names:
+            return "default", False
+        return None, True
+    if primary_repo and primary_repo != "__local__" and primary_repo in available_repo_names:
+        return primary_repo, False
+    return None, False
+
+
+def get_repository_priority(repo_name, repo_hash):
+    """Read the effective integer priority for a repository hash from Redis."""
+    raw = (repo_hash or {}).get("priority")
+    if raw is not None and str(raw).strip() != "":
+        try:
+            prio = int(str(raw).strip())
+            return max(MIN_REPOSITORY_PRIORITY, min(MAX_REPOSITORY_PRIORITY, prio))
+        except (ValueError, TypeError):
+            pass
+    return default_repository_priority(repo_name, (repo_hash or {}).get("url", ""))
+
+
+def is_valid_version_track(track):
+    """Validate a per-instance version track policy string.
+
+    Accepted values:
+    - "" (empty): follow latest compatible release
+    - "<major>.x": stay on the given major release line
+    - "<major>.<minor>.x": stay on the given major.minor release line
+    - "=<semver>": pin to an exact semantic version
+    """
+    if not isinstance(track, str):
+        return False
+    value = track.strip()
+    if value == "":
+        return True
+    if _MAJOR_TRACK_RE.match(value) or _MINOR_TRACK_RE.match(value):
+        return True
+    if value.startswith("=") and len(value) > 1:
+        try:
+            semver.Version.parse(value[1:])
+            return True
+        except Exception:
+            return False
+    return False
+
+
+def version_matches_track(version_obj, track):
+    """Return True if a parsed semver.Version satisfies the configured track."""
+    if not track:
+        return True
+    value = str(track).strip()
+    if not value:
+        return True
+    if value.startswith("="):
+        try:
+            pinned = semver.Version.parse(value[1:])
+        except Exception:
+            return False
+        return version_obj == pinned
+    if _MAJOR_TRACK_RE.match(value):
+        return version_obj.major == int(value[:-2])
+    if _MINOR_TRACK_RE.match(value):
+        major_str, minor_str = value[:-2].split(".", 1)
+        return version_obj.major == int(major_str) and version_obj.minor == int(minor_str)
+    print(agent.SD_WARNING + f"Ignoring unknown/corrupted version_track '{value}'", file=sys.stderr)
+    return False
 
 _repo_testing_cache = {}
 def _repo_has_testing_flag(rdb, repo_name):
@@ -182,15 +302,37 @@ def _list_repository_modules(rdb, repository_name, repository_url):
 class LatestModuleLookupError(Exception):
     pass
 
+def _resolve_latest_module(module, rdb, repository=None):
+    """Find most recent version of the given module and its repository name.
+
+    When repository is given, restrict lookup strictly to that repository's offer.
+    For 'core', require a trusted official repository (certification_level >= 3
+    or repository in ('default', 'subscription')).
+    """
+    for m in list_available(rdb, skip_core_modules=False):
+        if m["source"] != module and m["id"] != module:
+            continue
+        if repository:
+            for offer in m.get("repositories", []):
+                if offer["name"] != repository or not offer.get("versions"):
+                    continue
+                if module == "core" and offer.get("certification_level", 0) < 3 and offer["name"] not in ("default", "subscription"):
+                    continue
+                return m["source"] + ':' + offer["versions"][0]["tag"], offer["name"]
+            continue
+        if len(m['versions']) > 0:
+            if module == "core" and m.get("certification_level", 0) < 3 and m.get("repository") not in ("default", "subscription"):
+                continue
+            # We assume at index 0 we find the latest tag:
+            return m["source"] + ':' + m['versions'][0]['tag'], m.get("repository")
+
+    raise LatestModuleLookupError(module)
+
 def get_latest_module(module, rdb):
     """Find most recent version of the given module
     """
-    for m in list_available(rdb, skip_core_modules=False):
-        if m["id"] == module and len(m['versions']) > 0:
-            # We assume at index 0 we find the latest tag:
-            return m["source"] + ':' + m['versions'][0]['tag']
-
-    raise LatestModuleLookupError(module)
+    image_url, _repo_name = _resolve_latest_module(module, rdb)
+    return image_url
 
 def _parse_version_object(v):
     try:
@@ -276,97 +418,187 @@ def _min_core_ok(modver, leader_core_version):
         min_core = semver.Version(0)
     return leader_core_version >= min_core
 
-def list_available(rdb, skip_core_modules=False):
-    """Iterate over enabled repositories and return available modules respecting the repository priority."""
-    hsubscription = rdb.hgetall("cluster/subscription") or None
-    leader_core_version = _get_leader_core_version()
-    modules = []
-    for omod in _get_available_modules(rdb).values():
-        if not _repo_has_testing_flag(rdb, omod["repository"]):
-            # Ignore testing releases for new installations:
-            omod["versions"] = list(filter(lambda v: _tag_is_stable(v["tag"]), omod["versions"]))
-        # Check the min-core label compatibility:
-        omod_core_compat_versions = list(filter(lambda v: _min_core_ok(v, leader_core_version), omod["versions"]))
-        if not omod["versions"]:
-            # No stable versions at all
-            print(f"Application {omod['source']} has no stable versions.", file=sys.stderr)
-            omod["versions"] = []
-            omod["no_version_reason"] = {
-                "message": "no_app_version",
-                "params": {
-                    "app_name": omod['name'],
-                    "app_repository": omod.get("repository", "unknown"),
-                },
-            }
-        elif not omod_core_compat_versions:
-            # There are no compatible versions because current core is too old
-            try:
-                core_min_required = str(min(list(map(lambda mv: semver.Version.parse(mv['labels']['org.nethserver.min-core']), omod['versions']))))
-            except:
-                core_min_required = "0.0.0"
-            print(f"Application {omod['source']} has no version suitable for the installed Core {leader_core_version}. Minimum Core requirement is {core_min_required}.", file=sys.stderr)
-            omod["versions"] = []
-            omod["no_version_reason"] = {
-                "message": "core_version_too_low",
-                "params": {
-                    "core_cur": str(leader_core_version),
-                    "core_min": str(core_min_required),
-                },
-            }
-        else:
-            omod["versions"] = omod_core_compat_versions
+def _evaluate_module_package(rdb, omod, leader_core_version, hsubscription, testing_enabled=None):
+    """Filter versions and compute certification/rootfull metadata for one repo package."""
+    if testing_enabled is None:
+        testing_enabled = _repo_has_testing_flag(rdb, omod["repository"])
+    raw_versions = list(omod["versions"])
+    is_core_module = any(
+        'core_module' in (v.get('labels') or {}).get('org.nethserver.flags', '')
+        for v in raw_versions
+    )
+    versions = list(raw_versions)
+    if not testing_enabled:
+        # Ignore testing releases for new installations:
+        versions = list(filter(lambda v: _tag_is_stable(v["tag"]), versions))
+    # Check the min-core label compatibility:
+    omod_core_compat_versions = list(filter(lambda v: _min_core_ok(v, leader_core_version), versions))
+    no_version_reason = None
+    if not versions:
+        # No stable versions at all
+        print(f"Application {omod['source']} has no stable versions.", file=sys.stderr)
+        versions = []
+        no_version_reason = {
+            "message": "no_app_version",
+            "params": {
+                "app_name": omod['name'],
+                "app_repository": omod.get("repository", "unknown"),
+            },
+        }
+    elif not omod_core_compat_versions:
+        # There are no compatible versions because current core is too old
+        try:
+            core_min_required = str(min(list(map(lambda mv: semver.Version.parse(mv['labels']['org.nethserver.min-core']), versions))))
+        except:
+            core_min_required = "0.0.0"
+        print(f"Application {omod['source']} has no version suitable for the installed Core {leader_core_version}. Minimum Core requirement is {core_min_required}.", file=sys.stderr)
+        versions = []
+        no_version_reason = {
+            "message": "core_version_too_low",
+            "params": {
+                "core_cur": str(leader_core_version),
+                "core_min": str(core_min_required),
+            },
+        }
+    else:
+        versions = omod_core_compat_versions
 
-        omod["certification_level"] = _calc_certification_level(omod, bool(hsubscription))
-        try:
-            if skip_core_modules and 'core_module' in omod["versions"][0]['labels']['org.nethserver.flags']:
-                continue # core modules are ignored
-        except:
-            pass
-        try:
-            package_is_rootfull = omod["versions"][0]["labels"]["org.nethserver.rootfull"] == "1"
-        except:
-            package_is_rootfull = False
-        omod['rootfull'] = package_is_rootfull
-        # Block untrusted rootfull application, if a subscription is active
-        if hsubscription and package_is_rootfull and omod["certification_level"] < 3:
-            omod["versions"] = []
-            omod["no_version_reason"] = {
+    cert_level = _calc_certification_level(omod, bool(hsubscription))
+    try:
+        package_is_rootfull = versions[0]["labels"]["org.nethserver.rootfull"] == "1"
+    except:
+        package_is_rootfull = False
+    # Block untrusted rootfull versions (including subversions) if a subscription is active
+    if hsubscription and cert_level < 3 and versions:
+        non_rootfull = [
+            v for v in versions
+            if (v.get("labels") or {}).get("org.nethserver.rootfull") != "1"
+        ]
+        if not non_rootfull:
+            package_is_rootfull = True
+            versions = []
+            no_version_reason = {
                 "message": "rootfull_certification_level_too_low",
                 "params": {
-                    "certification_cur": str(omod['certification_level']),
+                    "certification_cur": str(cert_level),
                     "certification_min": "3",
                 },
             }
+        else:
+            versions = non_rootfull
+            package_is_rootfull = False
+    return versions, no_version_reason, cert_level, package_is_rootfull, is_core_module
+
+def list_available(rdb, skip_core_modules=False):
+    """Iterate over enabled repositories and return available modules respecting repository priority
+    while preserving per-repository offers so lower-priority repositories are never silently discarded."""
+    hsubscription = rdb.hgetall("cluster/subscription") or None
+    leader_core_version = _get_leader_core_version()
+    available_by_source, by_repo, repo_meta = _collect_available_modules_by_repo(rdb)
+    modules = []
+    for source, omod in available_by_source.items():
+        primary_repo_name = omod["repository"]
+        primary_meta = repo_meta.get(primary_repo_name)
+        versions, no_version_reason, cert_level, package_is_rootfull, is_core_module = _evaluate_module_package(
+            rdb,
+            omod,
+            leader_core_version,
+            hsubscription,
+            testing_enabled=primary_meta["testing"] if primary_meta else None,
+        )
+        # Preserve every enabled repository offering this source (ordered by priority)
+        repo_offers = []
+        any_offer_is_core = is_core_module
+        for rname, rpkg in by_repo.get(source, {}).items():
+            rmeta = repo_meta.get(rname, {})
+            rtesting = rmeta["testing"] if "testing" in rmeta else _repo_has_testing_flag(rdb, rname)
+            rprio = rmeta["priority"] if "priority" in rmeta else default_repository_priority(rname, rmeta.get("url", ""))
+            if rname == primary_repo_name:
+                rvers, rreason, rcert, rrootfull, rcore = (
+                    versions,
+                    no_version_reason,
+                    cert_level,
+                    package_is_rootfull,
+                    is_core_module,
+                )
+            else:
+                rvers, rreason, rcert, rrootfull, rcore = _evaluate_module_package(
+                    rdb,
+                    rpkg,
+                    leader_core_version,
+                    hsubscription,
+                    testing_enabled=rtesting,
+                )
+            if rcore:
+                any_offer_is_core = True
+            offer = {
+                "name": rname,
+                "priority": rprio,
+                "testing": bool(rtesting),
+                "certification_level": rcert,
+                "rootfull": rrootfull,
+                "versions": rvers,
+            }
+            if rreason is not None:
+                offer["no_version_reason"] = rreason
+            repo_offers.append(offer)
+
+        if skip_core_modules and any_offer_is_core:
+            continue # core modules are ignored
+        omod["versions"] = versions
+        if no_version_reason is not None:
+            omod["no_version_reason"] = no_version_reason
+        else:
+            omod.pop("no_version_reason", None)
+        omod["certification_level"] = cert_level
+        omod["rootfull"] = package_is_rootfull
+        omod["priority"] = primary_meta["priority"] if primary_meta else default_repository_priority(primary_repo_name)
+        omod["repositories"] = repo_offers
         modules.append(omod)
     return modules
 
-def _get_enabled_repositories(rdb):
-    """Return the list of (name, url) tuples of enabled repositories,
-    sorted by priority, where the first item has higher priority."""
+def _get_enabled_repositories_with_meta(rdb):
+    """Return enabled repositories as list of (name, url, priority, testing) tuples,
+    sorted by (priority, name) descending so higher numeric priority wins and Z->A
+    acts only as a deterministic tie-breaker."""
     if get_repo_view() == 'managed' and _has_subscription(rdb):
         # Automatic updates of a subscribed cluster always come from the
         # subscription repository, regardless of the repository
         # configuration: it might not reflect the subscription status,
         # for instance after a cluster restore.
-        return [("subscription", "https://subscription.nethserver.com/distfeed/")]
-    repositories = []
-    # List all modules from enabled repositories
+        return [("subscription", "https://subscription.nethserver.com/distfeed/", DEFAULT_PRIORITY_OFFICIAL, False)]
+    entries = []
     for krepo in rdb.scan_iter('cluster/repository/*'):
-        repositories.append(krepo.removeprefix("cluster/repository/"))
-    # Alphabetical order, where last item has higher priority:
-    repositories.sort(reverse=True)
-    enabled_repos = []
-    for nrepo in repositories:
-        repo = rdb.hgetall('cluster/repository/' + nrepo)
+        nrepo = krepo.removeprefix("cluster/repository/")
+        repo = rdb.hgetall('cluster/repository/' + nrepo) or {}
         # Skip non-enabled repositories
         if repo.get("status", "0") != "1":
             continue
-        enabled_repos.append((nrepo, repo["url"]))
-    return enabled_repos
+        prio = get_repository_priority(nrepo, repo)
+        testing = repo.get("testing", "0") == "1"
+        entries.append((nrepo, repo["url"], prio, testing))
+    # Sort by numeric priority descending, with reverse-alphabetical name as tie-breaker:
+    entries.sort(key=lambda item: (item[2], item[0]), reverse=True)
+    return entries
 
-def _get_available_modules(rdb):
+def _get_enabled_repositories(rdb):
+    """Return the list of (name, url) tuples of enabled repositories,
+    sorted by priority, where the first item has higher priority."""
+    return [(name, url) for name, url, _prio, _testing in _get_enabled_repositories_with_meta(rdb)]
+
+def _collect_available_modules_by_repo(rdb, include_local=True):
+    """Fetch every enabled repository concurrently and return:
+    - modules: dict[source -> primary package metadata (highest priority repo)]
+    - by_repo: dict[source -> OrderedDict-like dict[repo_name -> package metadata]]
+    - repo_meta: dict[repo_name -> {url, priority, testing}]
+    """
     modules = {}
-    enabled_repos = _get_enabled_repositories(rdb)
+    by_repo = {}
+    enabled_repos = _get_enabled_repositories_with_meta(rdb)
+    repo_meta = {
+        nrepo: {"url": url, "priority": prio, "testing": testing}
+        for nrepo, url, prio, testing in enabled_repos
+    }
 
     # Fetch every enabled repository concurrently: sequentially, one
     # unreachable repository burns its own connect/read timeout on top of
@@ -375,36 +607,40 @@ def _get_available_modules(rdb):
     with ThreadPoolExecutor() as pool:
         futures = {
             pool.submit(_list_repository_modules, rdb, nrepo, url): nrepo
-            for nrepo, url in enabled_repos
+            for nrepo, url, _prio, _testing in enabled_repos
         }
         for future in as_completed(futures):
             repo_modules[futures[future]] = future.result()
 
-    # Merge results in priority order, unchanged from the sequential
-    # version: a source already claimed by a higher-priority repository
-    # is not overwritten by a lower-priority one.
-    for nrepo, _url in enabled_repos:
+    # Merge results in priority order while retaining every repository's own
+    # package record in by_repo so no repository's versions are discarded.
+    for nrepo, _url, _prio, _testing in enabled_repos:
         for rmod in repo_modules[nrepo]:
-            if rmod["source"] in modules:
-                continue # skip duplicated images from lower priority modules
-            modules[rmod["source"]] = rmod
             rmod['versions'].sort(key=lambda v: _parse_version_object(v["tag"]), reverse=True)
             # Set the general release note URL if the code URL is a GitHub repository
             if rmod['docs']['code_url'].startswith("https://github.com/") and 'relnotes_url' not in rmod['docs']:
                 rmod['docs']['relnotes_url'] = f"{rmod['docs']['code_url']}/releases"
+            by_repo.setdefault(rmod["source"], {})[nrepo] = rmod
+            if rmod["source"] not in modules:
+                modules[rmod["source"]] = copy.deepcopy(rmod)
 
-    # Integrate the available set with instances that do not belong to any
-    # repository. They can be found in the "installed" dict:
-    for module_source, module_instances in list_installed(rdb).items():
-        if module_source in modules:
-            continue
-        _, image_name = module_source.rsplit("/", 1)
-        vmetadata = _fetch_metadata_json(module_instances[0]['id'], image_name)
-        vmetadata["versions"] = list(_synthesize_module_version(oinst) for oinst in module_instances)
-        vmetadata["versions"].sort(key=lambda v: _parse_version_object(v["tag"]), reverse=True)
-        vmetadata["source"] = module_source
-        vmetadata["id"] = image_name
-        modules[module_source] = vmetadata
+    if include_local:
+        # Integrate the available set with instances that do not belong to any
+        # repository. They can be found in the "installed" dict:
+        for module_source, module_instances in list_installed(rdb).items():
+            if module_source in modules:
+                continue
+            _, image_name = module_source.rsplit("/", 1)
+            vmetadata = _fetch_metadata_json(module_instances[0]['id'], image_name)
+            vmetadata["versions"] = list(_synthesize_module_version(oinst) for oinst in module_instances)
+            vmetadata["versions"].sort(key=lambda v: _parse_version_object(v["tag"]), reverse=True)
+            vmetadata["source"] = module_source
+            vmetadata["id"] = image_name
+            modules[module_source] = vmetadata
+    return modules, by_repo, repo_meta
+
+def _get_available_modules(rdb):
+    modules, _by_repo, _repo_meta = _collect_available_modules_by_repo(rdb)
     return modules
 
 def list_installed(rdb, skip_core_modules = False):
@@ -508,12 +744,54 @@ def get_disabled_updates_reason(rdb):
                 return "ns7_migration"
     return ""
 
+def _compute_instance_update_candidates(versions, current_version, current_core, version_track, repo_testing, with_testing_update):
+    """Evaluate all semver-greater, min-from/min-core-compatible upgrade targets."""
+    update_candidate = None
+    testing_update_candidate = None
+    available_versions = []
+    for aver in versions:
+        try:
+            available_version = semver.parse_version_info(aver['tag'])
+        except:
+            continue # skip non-semver available tag
+        if available_version <= current_version:
+            continue # ignore tags that do not update the current one
+        try:
+            minimum_version = semver.parse_version_info(aver['labels']['org.nethserver.min-from'])
+        except:
+            minimum_version = (0,0,0)
+        if current_version < minimum_version:
+            continue # Skip versions incompatible with instance version.
+        try:
+            minimum_core = semver.parse_version_info(aver['labels']['org.nethserver.min-core'])
+        except:
+            minimum_core = (0,0,0)
+        if current_core < minimum_core:
+            continue # Skip versions incompatible with core.
+        in_track = (not version_track) or version_matches_track(available_version, version_track)
+        if with_testing_update:
+            available_versions.append({
+                'tag': str(available_version),
+                'testing': bool(available_version.prerelease),
+                'in_track': in_track,
+            })
+        if not in_track:
+            continue # ignore tags outside the instance's configured version track
+        if update_candidate is None and (repo_testing or not available_version.prerelease):
+            update_candidate = available_version
+        if testing_update_candidate is None and with_testing_update and available_version.prerelease:
+            testing_update_candidate = available_version
+    return update_candidate, testing_update_candidate, available_versions
+
 def list_updates(rdb, skip_core_modules=False, with_testing_update=False):
     if get_disabled_updates_reason(rdb) != "":
         return [] # updates are disabled
     updates = []
     installed_modules = list_installed(rdb, skip_core_modules)
-    available_modules = _get_available_modules(rdb)
+    _available_modules, by_repo, repo_meta = _collect_available_modules_by_repo(rdb, include_local=False)
+    module_repositories = rdb.hgetall(MODULE_REPOSITORY_KEY) or {}
+    module_tracks = rdb.hgetall(MODULE_VERSION_TRACK_KEY) or {}
+    has_sub = _has_subscription(rdb)
     leader_core_version = _get_leader_core_version()
 
     node_core_versions = _get_node_core_tags(rdb)
@@ -523,45 +801,45 @@ def list_updates(rdb, skip_core_modules=False, with_testing_update=False):
             current_core = semver.parse_version_info(node_core_versions.get(instance["node"]))
         except:
             current_core = leader_core_version
-        if not instance['source'] in available_modules:
-            continue # skip instance if is not available from any repository
+
+        pinned_repo = (module_repositories.get(instance['id']) or '').strip()
+        version_track = (module_tracks.get(instance['id']) or '').strip()
+        repo_offers = by_repo.get(instance['source'], {})
+        if not repo_offers:
+            continue # skip instance if not available from any enabled repository
+        primary_repo_name = next(iter(repo_offers.keys()), None)
+        effective_repo, is_missing = _resolve_effective_repo(
+            pinned_repo,
+            set(repo_offers.keys()),
+            primary_repo_name,
+            has_sub,
+        )
+        if is_missing or not effective_repo:
+            if pinned_repo:
+                print(
+                    agent.SD_WARNING
+                    + f"Pinned repository '{pinned_repo}' for {instance['id']} ({instance['source']}) is disabled or unavailable; skipping updates.",
+                    file=sys.stderr,
+                )
+            continue
+        available_module = repo_offers[effective_repo]
+
         try:
             current_version = semver.parse_version_info(instance['version'])
         except:
             continue # skip development version: instance must be updated manually
-        # Assuming the versions array is sorted in decreasing oreder, look
+        # Assuming the versions array is sorted in decreasing order, look
         # up update candidates for both stable and testing updates:
-        update_candidate = None
-        testing_update_candidate = None
-        available_module = available_modules[instance['source']]
         repository_name = available_module['repository']
-        for aver in available_module['versions']:
-            try:
-                available_version = semver.parse_version_info(aver['tag'])
-            except:
-                continue # skip non-semver available tag
-            if available_version <= current_version:
-                continue # ignore tags that do not update the current one
-            try:
-                minimum_version = semver.parse_version_info(aver['labels']['org.nethserver.min-from'])
-            except:
-                # Arbitrary low version to satisfy any tag:
-                minimum_version = (0,0,0)
-            if current_version < minimum_version:
-                continue # Skip versions incompatible with instance version.
-            try:
-                minimum_core = semver.parse_version_info(aver['labels']['org.nethserver.min-core'])
-            except:
-                minimum_core = (0,0,0)
-            if current_core < minimum_core:
-                continue # Skip versions incompatible with core.
-            if update_candidate is None and (
-                _repo_has_testing_flag(rdb, repository_name)
-                or not available_version.prerelease
-            ):
-                update_candidate = available_version
-            if testing_update_candidate is None and with_testing_update and available_version.prerelease:
-                testing_update_candidate = available_version
+        repo_testing = repo_meta[repository_name]["testing"] if repository_name in repo_meta else _repo_has_testing_flag(rdb, repository_name)
+        update_candidate, testing_update_candidate, available_versions = _compute_instance_update_candidates(
+            available_module['versions'],
+            current_version,
+            current_core,
+            version_track,
+            repo_testing,
+            with_testing_update,
+        )
 
         # If a stable or testing candidate has been found, add this
         # instance to the updates list.
@@ -570,6 +848,10 @@ def list_updates(rdb, skip_core_modules=False, with_testing_update=False):
         if testing_update_candidate:
             instance['testing_update'] = str(testing_update_candidate)
         if 'update' in instance or 'testing_update' in instance:
+            instance['repository'] = repository_name
+            instance['version_track'] = version_track
+            if with_testing_update:
+                instance['available_versions'] = available_versions
             updates.append(instance)
 
     return updates
@@ -673,13 +955,16 @@ def decorate_with_install_destinations(rdb, available_modules):
     decorated with decorate_with_installed(). This procedure has no return
     value, it modifies its argument directly."""
     node_core_versions = get_node_core_versions(rdb)
+    leader_core_version = _get_leader_core_version()
     install_destinations = []
     for node_id in set(rdb.hvals("cluster/module_node")):
+        snode_id = str(node_id)
         install_destinations.append({
             "node_id": int(node_id),
             "instances": 0,
             "eligible": True,
             "reject_reason": None,
+            "core_version": str(node_core_versions.get(snode_id, leader_core_version)),
         })
     install_destinations.sort(key=lambda n: n["node_id"])
     for oamodule in available_modules:
@@ -723,16 +1008,59 @@ def decorate_without_core_module_instances(rdb, available_modules):
 def decorate_with_installed(rdb, available_modules):
     """Decorate each item of available_modules list with an
     "installed" attribute. Each installed instance is further decorated
-    with an "automatic_updates" boolean attribute, read from the
-    cluster/module_automatic_update Redis HASH (values "1"/"0"), keyed by
-    instance id, defaulting to True when unset. This procedure has no
-    return value, it modifies its argument directly."""
+    with its automatic_updates, pinned repository, repository_missing,
+    effective_repository, version_track, and server-validated
+    available_versions metadata. This procedure has no return value, it
+    modifies its argument directly."""
     installed = cluster.modules.list_installed(rdb, skip_core_modules = False)
     module_automatic_update = rdb.hgetall('cluster/module_automatic_update') or {}
+    module_repositories = rdb.hgetall(MODULE_REPOSITORY_KEY) or {}
+    module_tracks = rdb.hgetall(MODULE_VERSION_TRACK_KEY) or {}
+    has_sub = _has_subscription(rdb)
+    leader_core_version = _get_leader_core_version()
+    node_core_versions = _get_node_core_tags(rdb)
     for oamodule in available_modules:
         oamodule["installed"] = installed.get(oamodule["source"], [])
+        offers_by_name = {r["name"]: r for r in oamodule.get("repositories", [])}
+        available_repo_names = set(offers_by_name.keys())
+        primary_repo = oamodule.get("repository")
+        if primary_repo == "__local__":
+            primary_repo = None
         for oinstance in oamodule["installed"]:
             oinstance["automatic_updates"] = module_automatic_update.get(oinstance["id"], "1") == "1"
+            pinned_repo = (module_repositories.get(oinstance["id"]) or "").strip()
+            version_track = (module_tracks.get(oinstance["id"]) or "").strip()
+            effective_repo, repo_missing = _resolve_effective_repo(
+                pinned_repo,
+                available_repo_names,
+                primary_repo,
+                has_sub,
+            )
+            oinstance["repository"] = pinned_repo or None
+            oinstance["repository_missing"] = repo_missing
+            oinstance["effective_repository"] = effective_repo
+            oinstance["version_track"] = version_track
+            eligible_versions = []
+            if effective_repo and not repo_missing and effective_repo in offers_by_name:
+                offer = offers_by_name[effective_repo]
+                try:
+                    cur_ver = semver.parse_version_info(oinstance["version"])
+                except Exception:
+                    cur_ver = None
+                if cur_ver is not None:
+                    try:
+                        cur_core = semver.parse_version_info(node_core_versions.get(oinstance["node"]))
+                    except Exception:
+                        cur_core = leader_core_version
+                    _upd, _tupd, eligible_versions = _compute_instance_update_candidates(
+                        offer.get("versions", []),
+                        cur_ver,
+                        cur_core,
+                        version_track,
+                        bool(offer.get("testing")),
+                        with_testing_update=True,
+                    )
+            oinstance["available_versions"] = eligible_versions
 
 def decorate_with_updates(rdb, available_modules):
     """Decorate each item of available_modules list with an

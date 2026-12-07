@@ -196,6 +196,48 @@
         "type": "string",
         "description": "The internal ID of the repository inside redis"
       },
+      "priority": {
+        "type": "integer",
+        "description": "Effective numeric priority of the primary repository providing this package"
+      },
+      "repositories": {
+        "type": "array",
+        "description": "All enabled repositories offering this image source, ordered by priority descending",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "priority": {
+              "type": "integer"
+            },
+            "testing": {
+              "type": "boolean"
+            },
+            "certification_level": {
+              "type": "integer"
+            },
+            "rootfull": {
+              "type": "boolean"
+            },
+            "versions": {
+              "type": "array"
+            },
+            "no_version_reason": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "name",
+            "priority",
+            "testing",
+            "certification_level",
+            "rootfull",
+            "versions"
+          ]
+        }
+      },
       "repository_updated": {
         "type": "string",
         "description": "Date and time of last modification to remote repodata"
@@ -247,6 +289,37 @@
             "update": {
               "type": "string",
               "description": "A semver tag greater than 'version' field"
+            },
+            "repository": {
+              "type": "string",
+              "description": "Repository name from which this update was resolved"
+            },
+            "version_track": {
+              "type": "string",
+              "description": "Configured version update track for this instance"
+            },
+            "available_versions": {
+              "type": "array",
+              "description": "All compatible versions newer than the installed version in the effective repository",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string"
+                  },
+                  "testing": {
+                    "type": "boolean"
+                  },
+                  "in_track": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "tag",
+                  "testing",
+                  "in_track"
+                ]
+              }
             }
           },
           "required": [
@@ -281,6 +354,10 @@
             "eligible": {
               "type": "boolean",
               "description": "True if another instance of the module can be installed on the node"
+            },
+            "core_version": {
+              "type": "string",
+              "description": "Semantic core version running on the node"
             },
             "reject_reason": {
               "type": [
@@ -332,6 +409,51 @@
             "version": {
               "type": "string",
               "description": "A valid semantic version extracted from image tag"
+            },
+            "repository": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Pinned repository name for updates, or null if resolved by priority"
+            },
+            "repository_missing": {
+              "type": "boolean",
+              "description": "True if the pinned repository is disabled, removed, or no longer provides this image"
+            },
+            "effective_repository": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Repository currently used to evaluate updates for this instance"
+            },
+            "version_track": {
+              "type": "string",
+              "description": "Configured version update track policy for this instance"
+            },
+            "available_versions": {
+              "type": "array",
+              "description": "Compatible versions newer than the installed version in the effective repository",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string"
+                  },
+                  "testing": {
+                    "type": "boolean"
+                  },
+                  "in_track": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "tag",
+                  "testing",
+                  "in_track"
+                ]
+              }
             }
           },
           "required": [

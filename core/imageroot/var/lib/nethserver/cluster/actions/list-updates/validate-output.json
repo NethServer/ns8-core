@@ -40,6 +40,14 @@
       "update": {
         "type": "string",
         "description": "A valid semantic version extracted from image tag wich should be greater than 'version' field"
+      },
+      "repository": {
+        "type": "string",
+        "description": "Repository name from which this update was resolved"
+      },
+      "version_track": {
+        "type": "string",
+        "description": "Configured version update track policy for this instance"
       }
     },
     "required": [

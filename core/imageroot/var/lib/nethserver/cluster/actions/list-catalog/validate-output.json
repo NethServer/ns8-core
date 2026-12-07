@@ -65,7 +65,9 @@
                     "enabled": { "type": "boolean" },
                     "testing": { "type": "boolean" },
                     "local_name": { "type": ["string", "null"] },
-                    "suggested_repo_name": { "type": "string" }
+                    "suggested_repo_name": { "type": "string" },
+                    "priority": { "type": "integer" },
+                    "suggested_priority": { "type": "integer" }
                 }
             }
         },

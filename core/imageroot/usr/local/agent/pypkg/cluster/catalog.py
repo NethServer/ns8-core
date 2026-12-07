@@ -47,13 +47,23 @@ def is_valid_catalog_url(url):
     return parsed.scheme == "https" and bool(parsed.netloc) and bool(parsed.hostname)
 
 
+RESERVED_REPO_NAMES = {"default", "subscription", "nethforge"}
+
+
 def suggest_repo_name(forge_id, existing_names=()):
-    """Suggest a low-priority repository name (00-<slug>) so it sorts below
-    'default' and 'nethforge' under cluster.modules reverse-alphabetical order."""
+    """Suggest a clean, unique repository slug for a community forge.
+
+    Reserved built-in repository names ('default', 'subscription', 'nethforge')
+    are never assigned to untrusted catalog entries. Priority ordering is
+    governed by numeric repository priority (default 50 for community vs. 80
+    for NethForge and 100 for official).
+    """
     slug = re.sub(r"[^a-z0-9_-]+", "-", str(forge_id or "").lower()).strip("-")
     if not slug:
         slug = "community"
-    base = f"00-{slug}"
+    if slug in RESERVED_REPO_NAMES:
+        slug = f"community-{slug}"
+    base = slug
     existing = {str(n).lower() for n in existing_names}
     if base not in existing:
         return base
@@ -269,6 +279,7 @@ def list_catalog(rdb, force_refresh=False):
                 "name": repo_name,
                 "status": repo_hash.get("status", "0") == "1",
                 "testing": repo_hash.get("testing", "0") == "1",
+                "priority": cluster.modules.get_repository_priority(repo_name, repo_hash),
             }
 
     installed_by_source = cluster.modules.list_installed(rdb, skip_core_modules=True)
@@ -303,14 +314,19 @@ def list_catalog(rdb, force_refresh=False):
             fcopy["testing"] = matched["testing"]
             fcopy["local_name"] = matched["name"]
             fcopy["suggested_repo_name"] = matched["name"]
+            fcopy["priority"] = matched["priority"]
+            fcopy["suggested_priority"] = matched["priority"]
         else:
             suggested = suggest_repo_name(fcopy["id"], assigned_names)
             assigned_names.append(suggested)
+            suggested_prio = cluster.modules.default_repository_priority("", fcopy["url"])
             fcopy["configured"] = False
             fcopy["enabled"] = False
             fcopy["testing"] = False
             fcopy["local_name"] = None
             fcopy["suggested_repo_name"] = suggested
+            fcopy["priority"] = suggested_prio
+            fcopy["suggested_priority"] = suggested_prio
 
         enriched_forges.append(fcopy)
         forge_by_id[fcopy["id"]] = fcopy

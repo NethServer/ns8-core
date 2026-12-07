@@ -33,7 +33,10 @@ name = request['name']
 status = 1 if request['status'] else 0
 testing = 1 if request.get('testing') else 0
 
-# Add the repository and enable it.
-# Access to testing packages is disabled by default
+mapping = {'status': status, 'testing': testing}
+if 'priority' in request:
+    mapping['priority'] = int(request['priority'])
 
-rdb.hset(f'cluster/repository/{name}', mapping={'status': status, 'testing': testing})
+# Update repository flags and optional priority.
+# Access to testing packages is disabled by default.
+rdb.hset(f'cluster/repository/{name}', mapping=mapping)

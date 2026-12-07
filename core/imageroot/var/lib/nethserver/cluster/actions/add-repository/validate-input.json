@@ -27,6 +27,12 @@
         "status": {
             "description": "Enable or disable the repository. When 'true', the repository is enabled.",
             "type": "boolean"
+        },
+        "priority": {
+            "description": "Numeric repository priority (0-1000). Higher priority wins when multiple repositories provide the same image.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
         }
     },
     "required": [

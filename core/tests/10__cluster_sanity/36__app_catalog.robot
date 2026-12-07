@@ -1,4 +1,5 @@
 *** Settings ***
+Library     Collections
 Library     SSHLibrary
 Resource    api.resource
 
@@ -28,3 +29,12 @@ Clean repositories cache also clears catalog cache
     ${exists}    ${error}    ${rc} =    Execute Command    redis-cli EXISTS cluster/catalog_cache    return_stderr=${True}    return_rc=${True}
     Should Be Equal As Integers    ${rc}    0
     Should Be Equal As Strings    ${exists.strip()}    0
+
+List repositories exposes effective numeric priority
+    ${repos} =    Run task    cluster/list-repositories    null
+    Should Not Be Empty    ${repos}
+    Dictionary Should Contain Key    ${repos[0]}    priority
+
+Set module policy rejects unknown instance and invalid version track
+    Run task    cluster/set-module-policy    {"instance": "nonexistent999", "version_track": "1.x"}    decode_json=${FALSE}    rc_expected=2
+    Run task    cluster/set-module-policy    {"instance": "nonexistent999", "version_track": "invalid-track"}    decode_json=${FALSE}    rc_expected=2

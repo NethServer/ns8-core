@@ -64,6 +64,29 @@ if volumes:
 
 rdb = agent.redis_connect(privileged=True)
 
+pinned_repository = (request.get('repository') or '').strip()
+version_track = (request.get('version_track') or '').strip()
+
+validation_errors = []
+if pinned_repository and not rdb.exists(f'cluster/repository/{pinned_repository}'):
+    validation_errors.append({
+        'field': 'repository',
+        'parameter': 'repository',
+        'value': pinned_repository,
+        'error': 'repository_not_found',
+    })
+if version_track and not cluster.modules.is_valid_version_track(version_track):
+    validation_errors.append({
+        'field': 'version_track',
+        'parameter': 'version_track',
+        'value': version_track,
+        'error': 'invalid_version_track',
+    })
+if validation_errors:
+    agent.set_status('validation-failed')
+    json.dump(validation_errors, fp=sys.stdout)
+    sys.exit(2)
+
 # Skip nodes flagged as nomodules, like NS7 machines
 if rdb.sismember(f'node/{node_id}/flags', 'nomodules'):
     print(f"Can't execute add-module on node {node_id}", file=sys.stderr)
@@ -71,7 +94,7 @@ if rdb.sismember(f'node/{node_id}/flags', 'nomodules'):
 
 image_url = request['image']
 # if the image name contains a slash, let's assume it's a valid image URL,
-# like ghr.io/nethserver/<image>:<tag>
+# like ghcr.io/nethserver/<image>:<tag>
 if "/" in request['image']:
     image_url = request['image']
 else:
@@ -80,8 +103,14 @@ else:
     if override:
         image_url = override
     else:
-    # search for the latest package inside the repository metadata
-        image_url = cluster.modules.get_latest_module(request['image'], rdb)
+        # search for the latest package inside the repository metadata
+        image_url, resolved_repo = cluster.modules._resolve_latest_module(
+            request['image'],
+            rdb,
+            repository=pinned_repository or None,
+        )
+        if not pinned_repository and resolved_repo and resolved_repo != '__local__':
+            pinned_repository = resolved_repo
 
 image_id = agent.get_image_name_from_url(image_url)
 agent.assert_exp(image_url)
@@ -208,6 +237,10 @@ if not 'self:selfadm' in authorizations:
 
 # Save the node_id and persist authorizations, to enforce labels on future modules
 rdb.hset(f'cluster/module_node', module_id, node_id)
+if pinned_repository:
+    rdb.hset(cluster.modules.MODULE_REPOSITORY_KEY, module_id, pinned_repository)
+if version_track:
+    rdb.hset(cluster.modules.MODULE_VERSION_TRACK_KEY, module_id, version_track)
 if authorizations:
     rdb.sadd(f'cluster/authorizations/module/{module_id}', *authorizations)
     # Grant permissions to the new module, so it can run APIs in create-module too:

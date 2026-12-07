@@ -26,12 +26,25 @@ import agent.tasks
 import sys, os
 import subprocess
 import cluster.grants
+import cluster.modules
 
 request = json.load(sys.stdin)
 image_url= request['module_url']
 instances = request['instances']
 image_id = ''
 force = "force" in request and request["force"] is True
+has_version_track = "version_track" in request
+next_version_track = (request.get("version_track") or "").strip() if has_version_track else None
+
+if has_version_track and next_version_track and not cluster.modules.is_valid_version_track(next_version_track):
+    agent.set_status('validation-failed')
+    json.dump([{
+        'field': 'version_track',
+        'parameter': 'version_track',
+        'value': next_version_track,
+        'error': 'invalid_version_track',
+    }], fp=sys.stdout)
+    sys.exit(2)
 
 rdb = agent.redis_connect(privileged=True)
 
@@ -150,6 +163,11 @@ for idx, retval in enumerate(update_retvals):
         previous_image_id = rdb.hget(f'module/{mid}/environment', 'PREV_IMAGE_URL')
         if previous_image_id:
             agent.run_helper("podman", "rmi", "--ignore", previous_image_id)
+        if has_version_track:
+            if next_version_track:
+                rdb.hset(cluster.modules.MODULE_VERSION_TRACK_KEY, mid, next_version_track)
+            else:
+                rdb.hdel(cluster.modules.MODULE_VERSION_TRACK_KEY, mid)
     except Exception as ex:
         print(agent.SD_ERR + f"Module UI update failed for instance {mid}: {ex}", file=sys.stderr)
         errors += 1

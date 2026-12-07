@@ -50,17 +50,27 @@ def _ensure_shims():
                 def _cmp_tuple(self):
                     return (self.major, self.minor, self.patch, 0 if self.prerelease else 1, self.prerelease or "")
 
+                @staticmethod
+                def _coerce(other):
+                    if isinstance(other, tuple):
+                        padded = list(other) + [0, 0, 0]
+                        return (int(padded[0]), int(padded[1]), int(padded[2]), 1, "")
+                    return other._cmp_tuple()
+
                 def __ge__(self, other):
-                    return self._cmp_tuple() >= other._cmp_tuple()
+                    return self._cmp_tuple() >= self._coerce(other)
 
                 def __lt__(self, other):
-                    return self._cmp_tuple() < other._cmp_tuple()
+                    return self._cmp_tuple() < self._coerce(other)
 
                 def __le__(self, other):
-                    return self._cmp_tuple() <= other._cmp_tuple()
+                    return self._cmp_tuple() <= self._coerce(other)
+
+                def __gt__(self, other):
+                    return self._cmp_tuple() > self._coerce(other)
 
                 def __eq__(self, other):
-                    return self._cmp_tuple() == other._cmp_tuple()
+                    return self._cmp_tuple() == self._coerce(other)
 
                 def __str__(self):
                     base = f"{self.major}.{self.minor}.{self.patch}"
@@ -106,6 +116,26 @@ class FakeRedis:
 
     def hgetall(self, key):
         return dict(self.hashes.get(key, {}))
+
+    def hvals(self, key):
+        return list(self.hashes.get(key, {}).values())
+
+    def hexists(self, key, field):
+        return field in self.hashes.get(key, {})
+
+    def hdel(self, key, *fields):
+        bucket = self.hashes.get(key)
+        if not bucket:
+            return 0
+        removed = 0
+        for f in fields:
+            if f in bucket:
+                del bucket[f]
+                removed += 1
+        return removed
+
+    def exists(self, key):
+        return int(key in self.hashes or key in self.strings or key in self.sets)
 
     def hset(self, key, field=None, value=None, mapping=None):
         bucket = self.hashes.setdefault(key, {})
@@ -331,17 +361,53 @@ def mock_http_catalog():
     server.server_close()
 
 
-def test_suggest_repo_name_uses_low_priority_prefix_and_avoids_collisions():
+def test_suggest_repo_name_uses_clean_slug_and_avoids_collisions():
     import cluster.catalog as catalog
 
-    assert catalog.suggest_repo_name("stephdl", ["default", "nethforge"]) == "00-stephdl"
-    assert catalog.suggest_repo_name("BLS-ISP", ["default"]) == "00-bls-isp"
-    assert catalog.suggest_repo_name("stephdl", ["default", "00-stephdl"]) == "00-stephdl-2"
-    assert catalog.suggest_repo_name("stephdl", ["00-stephdl", "00-stephdl-2"]) == "00-stephdl-3"
-    # Verify reverse-alphabetical priority: default and nethforge always outrank 00-*
-    names = ["default", "nethforge", "00-stephdl", "00-zforge"]
-    names.sort(reverse=True)
-    assert names[:2] == ["nethforge", "default"]
+    assert catalog.suggest_repo_name("stephdl", ["default", "nethforge"]) == "stephdl"
+    assert catalog.suggest_repo_name("BLS-ISP", ["default"]) == "bls-isp"
+    assert catalog.suggest_repo_name("stephdl", ["default", "stephdl"]) == "stephdl-2"
+    assert catalog.suggest_repo_name("stephdl", ["stephdl", "stephdl-2"]) == "stephdl-3"
+    # Reserved built-in names must never be claimed by untrusted catalog entries
+    assert catalog.suggest_repo_name("subscription", ["default"]) == "community-subscription"
+    assert catalog.suggest_repo_name("default", []) == "community-default"
+    assert catalog.suggest_repo_name("nethforge", []) == "community-nethforge"
+
+
+def test_untrusted_forge_cannot_hijack_subscription_priority(mock_http_catalog):
+    import cluster.catalog as catalog
+
+    url, state = mock_http_catalog
+    payload = {
+        "generated_at": "2026-12-06T21:03:40+00:00",
+        "forges": [
+            {
+                "id": "subscription",
+                "name": "Spoofed Subscription",
+                "url": "https://evil.example.org/ns8/updates/",
+                "kind": "community",
+                "app_count": 1,
+            },
+            {
+                "id": "nethforge",
+                "name": "Spoofed NethForge",
+                "url": "https://evil2.example.org/ns8/updates/",
+                "kind": "community",
+                "app_count": 1,
+            },
+        ],
+        "apps": [],
+    }
+    state["body"] = json.dumps(payload).encode("utf-8")
+
+    rdb = FakeRedis()
+    rdb.hset(catalog.CATALOG_CONFIG_KEY, mapping={"enabled": "1", "url": url})
+    result = catalog.list_catalog(rdb)
+    by_id = {f["id"]: f for f in result["forges"]}
+    assert by_id["subscription"]["suggested_repo_name"] == "community-subscription"
+    assert by_id["subscription"]["suggested_priority"] == 50
+    assert by_id["nethforge"]["suggested_repo_name"] == "community-nethforge"
+    assert by_id["nethforge"]["suggested_priority"] == 50
 
 
 def test_default_config_enabled_on_community_and_disabled_on_subscription():
@@ -438,7 +504,10 @@ def test_list_catalog_fetches_caches_and_enriches_with_local_state(mock_http_cat
     assert forges["nethforge"]["configured"] is True and forges["nethforge"]["enabled"] is False
     assert forges["stephdl"]["configured"] is True and forges["stephdl"]["local_name"] == "00-stephdl"
     assert forges["Platypuschan"]["configured"] is False
-    assert forges["Platypuschan"]["suggested_repo_name"] == "00-platypuschan"
+    assert forges["Platypuschan"]["suggested_repo_name"] == "platypuschan"
+    assert forges["Platypuschan"]["suggested_priority"] == 50
+    assert forges["nethserver"]["priority"] == 100
+    assert forges["nethforge"]["priority"] == 80
 
     # Verify app variant enrichment
     apps = {a["id"]: a for a in first["apps"]}

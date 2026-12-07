@@ -113,6 +113,9 @@ rdb.hdel('cluster/udp_ports_demand', module_id)
 rdb.delete(f'cluster/authorizations/module/{module_id}')
 rdb.hdel('cluster/module_node', module_id)
 rdb.hdel('cluster/module_uuid', module_id)
+rdb.hdel('cluster/module_repository', module_id)
+rdb.hdel('cluster/module_version_track', module_id)
+rdb.hdel('cluster/module_automatic_update', module_id)
 
 # Remove the module from any backup schedule and purge its backup status
 for kbackup in rdb.scan_iter('cluster/backup/*'):

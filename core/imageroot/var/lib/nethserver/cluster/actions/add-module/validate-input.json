@@ -58,6 +58,18 @@
             "description": "Node identifier where the module has to be installed",
             "type": "integer",
             "minimum": 1
+        },
+        "repository": {
+            "title": "Repository pin",
+            "description": "Optional repository name to pin this instance to for future updates.",
+            "type": "string",
+            "maxLength": 128
+        },
+        "version_track": {
+            "title": "Version track",
+            "description": "Optional update track policy: empty for latest compatible, '<major>.x', '<major>.<minor>.x', or '=<semver>' to pin.",
+            "type": "string",
+            "maxLength": 128
         }
     }
 }

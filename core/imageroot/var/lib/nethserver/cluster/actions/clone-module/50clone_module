@@ -24,6 +24,7 @@ import agent
 import sys
 import os
 import agent.tasks
+import cluster.modules
 import json
 
 request = json.load(sys.stdin)
@@ -43,6 +44,20 @@ source_image_url = rdb.hget(f'module/{smid}/environment', 'IMAGE_URL')
 agent.assert_exp(source_image_url)
 rsyncd_addr = rdb.hget(f'node/{node_id}/vpn', 'ip_address')
 source_module_uuid = rdb.hget("cluster/module_uuid", smid)
+source_repository = (rdb.hget("cluster/module_repository", smid) or "").strip()
+if source_repository and not rdb.exists(f"cluster/repository/{source_repository}"):
+    print(
+        agent.SD_WARNING + f"Dropping missing repository pin '{source_repository}' while cloning {smid}",
+        file=sys.stderr,
+    )
+    source_repository = ""
+source_version_track = (rdb.hget("cluster/module_version_track", smid) or "").strip()
+if source_version_track and not cluster.modules.is_valid_version_track(source_version_track):
+    print(
+        agent.SD_WARNING + f"Dropping invalid version track '{source_version_track}' while cloning {smid}",
+        file=sys.stderr,
+    )
+    source_version_track = ""
 if replace:
     agent.assert_exp(source_module_uuid)
 agent.assert_exp(rsyncd_addr)
@@ -63,6 +78,8 @@ add_module_result = agent.tasks.run("cluster", "add-module",
         **({"volumes": mvolumes} if mvolumes else {}),
         # Force assignment of the same source module UUID:
         **({"module_uuid": source_module_uuid} if replace else {}),
+        **({"repository": source_repository} if source_repository else {}),
+        **({"version_track": source_version_track} if source_version_track else {}),
     }, 
     endpoint="redis://cluster-leader",
     progress_callback=agent.get_progress_callback(13, 25),

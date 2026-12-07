@@ -23,6 +23,7 @@
 import sys
 import agent
 import cluster.grants
+import cluster.modules
 import json
 
 request = json.load(sys.stdin)
@@ -33,8 +34,9 @@ url = request['url']
 # convert boolean to integers
 status = 1 if request['status'] else 0
 testing = 1 if request.get('testing') else 0
+priority = int(request['priority']) if 'priority' in request else cluster.modules.default_repository_priority(name, url)
 
 # Add the repository and enable it.
 # Access to testing packages is disabled by default.
-if not rdb.hset(f'cluster/repository/{name}', mapping={'url': url, 'status': status, 'testing': testing}):
+if not rdb.hset(f'cluster/repository/{name}', mapping={'url': url, 'status': status, 'testing': testing, 'priority': priority}):
     sys.exit(1)
