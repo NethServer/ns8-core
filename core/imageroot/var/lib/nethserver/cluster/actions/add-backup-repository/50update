@@ -95,7 +95,7 @@ def main():
         node_task_results = [ex]
     # A task that could not be sent counts as a failed check
     node_task_results = [
-        {'exit_code': -1, 'error': str(ntr), 'output': ''} if isinstance(ntr, Exception) else ntr
+        {'exit_code': -1, 'error': f"{type(ntr).__name__}: {ntr}", 'output': ''} if isinstance(ntr, BaseException) else ntr
         for ntr in node_task_results
     ]
     # Fail if all nodes cannot reach the backup repository:
