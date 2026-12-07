@@ -195,9 +195,16 @@
             :disabled="loading.listModules || loading.listCoreModules"
             >{{ $t("software_center.updates") }}</cv-content-switcher-button
           >
+          <cv-content-switcher-button
+            owner-id="discover"
+            :selected="csbDiscoverSelected"
+            >{{ $t("software_center.discover") }}</cv-content-switcher-button
+          >
         </cv-content-switcher>
 
-        <section v-if="['all', 'installed', 'updates'].includes(q.view)">
+        <section
+          v-if="['all', 'installed', 'updates', 'discover'].includes(q.view)"
+        >
           <div v-if="csbAllSelected">
             <cv-tile v-if="!modules.length && !loading.listModules" light>
               <NsEmptyState
@@ -340,6 +347,91 @@
               </NsEmptyState>
             </cv-tile>
           </div>
+          <div v-if="csbDiscoverSelected">
+            <NsInlineNotification
+              v-if="discoverNotice"
+              kind="info"
+              :title="discoverNotice.title"
+              :description="discoverNotice.description"
+              :actionLabel="discoverNotice.actionLabel || ''"
+              @action="onDiscoverNoticeAction"
+              @close="discoverNotice = null"
+            />
+            <NsInlineNotification
+              v-if="error.listCatalog"
+              kind="error"
+              :title="$t('action.list-catalog')"
+              :description="error.listCatalog"
+              :showCloseButton="false"
+            />
+            <NsInlineNotification
+              v-if="catalog.enabled && catalog.fetchError"
+              kind="error"
+              :title="$t('software_center.discover_catalog_unreachable_title')"
+              :description="
+                $t('software_center.discover_catalog_unreachable_description', {
+                  url: catalog.url,
+                })
+              "
+              :actionLabel="$t('software_center.go_to_software_repositories')"
+              @action="goToSettingsSoftwareRepositories"
+              :showCloseButton="false"
+            />
+            <cv-tile
+              v-if="
+                !loading.listCatalog && !error.listCatalog && !catalog.enabled
+              "
+              kind="standard"
+              :light="true"
+            >
+              <NsEmptyState
+                :title="$t('software_center.discover_disabled_title')"
+                key="discover-disabled-state"
+              >
+                <template #description>
+                  <p class="mg-bottom-md">
+                    {{
+                      catalog.subscriptionIsActive
+                        ? $t(
+                            "software_center.discover_disabled_subscription_description"
+                          )
+                        : $t("software_center.discover_disabled_description")
+                    }}
+                  </p>
+                  <div class="discover-empty-actions">
+                    <NsButton
+                      kind="primary"
+                      size="field"
+                      :loading="loading.enableCatalog"
+                      :disabled="loading.enableCatalog"
+                      @click="enableCatalogInline"
+                    >
+                      {{ $t("software_center.discover_enable_catalog") }}
+                    </NsButton>
+                    <NsButton
+                      kind="secondary"
+                      size="field"
+                      @click="goToSettingsSoftwareRepositories"
+                    >
+                      {{ $t("software_center.go_to_software_repositories") }}
+                    </NsButton>
+                  </div>
+                </template>
+              </NsEmptyState>
+            </cv-tile>
+            <DiscoverAppList
+              v-else-if="!catalog.fetchError && !error.listCatalog"
+              :apps="catalog.apps"
+              :forges="catalog.forges"
+              :searchQuery="q.search"
+              :skeleton="loading.listCatalog"
+              :showFilters="true"
+              @inspect="openDiscoverAppModal"
+              @install="onDiscoverInstall"
+              @openInstalled="goToInstalledFromDiscover"
+              @clearSearch="q.search = ''"
+            />
+          </div>
         </section>
         <!-- search results -->
         <div v-if="q.view === 'search'">
@@ -372,6 +464,48 @@
             key="search-app-list"
             :light="true"
           />
+          <!-- unified global search community matches -->
+          <div
+            v-if="
+              catalog.enabled &&
+              !catalog.fetchError &&
+              communitySearchMatches.length
+            "
+            class="community-search-section"
+          >
+            <div class="community-search-header">
+              <h6 class="search-results-title">
+                {{
+                  $t("software_center.discover_also_in_community", {
+                    count: communitySearchMatches.length,
+                  })
+                }}
+              </h6>
+              <NsButton
+                kind="ghost"
+                size="small"
+                :icon="ArrowRight20"
+                @click="openCommunitySearchInDiscover"
+              >
+                {{
+                  $t("software_center.discover_view_all_matches", {
+                    count: communitySearchMatches.length,
+                  })
+                }}
+              </NsButton>
+            </div>
+            <DiscoverAppList
+              :apps="communitySearchMatches"
+              :forges="catalog.forges"
+              :searchQuery="''"
+              :skeleton="false"
+              :showFilters="false"
+              :maxItems="8"
+              @inspect="openDiscoverAppModal"
+              @install="onDiscoverInstall"
+              @openInstalled="goToInstalledFromDiscover"
+            />
+          </div>
         </div>
       </div>
     </cv-grid>
@@ -379,7 +513,7 @@
       :isShown="isShownInstallModal"
       :app="appToInstall"
       @close="isShownInstallModal = false"
-      @installationCompleted="listModules"
+      @installationCompleted="onInstallationCompleted"
     />
     <AutomaticUpdatesModal
       :visible="isShownAutomaticUpdatesModal"
@@ -387,11 +521,33 @@
       @hide="isShownAutomaticUpdatesModal = false"
       @completed="onAutomaticUpdatesChanged"
     />
+    <DiscoverAppModal
+      :isShown="discoverAppModal.isShown"
+      :app="discoverAppModal.app"
+      :forges="catalog.forges"
+      :initialForgeId="discoverAppModal.initialForgeId"
+      :fromDeepLink="discoverAppModal.fromDeepLink"
+      @close="discoverAppModal.isShown = false"
+      @install="onDiscoverInstall"
+      @openInstalled="goToInstalledFromDiscover"
+    />
+    <DiscoverInstallModal
+      :isShown="discoverInstallModal.isShown"
+      :app="discoverInstallModal.app"
+      :variant="discoverInstallModal.variant"
+      :forge="discoverInstallModal.forge"
+      @close="discoverInstallModal.isShown = false"
+      @readyToInstall="onDiscoverReadyToInstall"
+    />
   </div>
 </template>
 
 <script>
 import AppList from "@/components/software-center/AppList";
+import DiscoverAppList from "@/components/software-center/DiscoverAppList.vue";
+import DiscoverAppModal from "@/components/software-center/DiscoverAppModal.vue";
+import DiscoverInstallModal from "@/components/software-center/DiscoverInstallModal.vue";
+import TaskEventsMixin from "@/mixins/taskEvents";
 import to from "await-to-js";
 import InstallAppModal from "@/components/software-center/InstallAppModal";
 import AutomaticUpdatesModal from "@/components/software-center/AutomaticUpdatesModal";
@@ -411,6 +567,9 @@ export default {
   name: "SoftwareCenter",
   components: {
     AppList,
+    DiscoverAppList,
+    DiscoverAppModal,
+    DiscoverInstallModal,
     InstallAppModal,
     AutomaticUpdatesModal,
   },
@@ -421,6 +580,7 @@ export default {
     TaskService,
     LottieService,
     PageTitleService,
+    TaskEventsMixin,
   ],
   pageTitle() {
     return this.$t("software_center.title");
@@ -452,10 +612,37 @@ export default {
       isShownAutomaticUpdatesModal: false,
       PauseOutline20,
       PlayOutline20,
+      catalogLoaded: false,
+      catalog: {
+        enabled: true,
+        url: "",
+        subscriptionIsActive: false,
+        fetchError: "",
+        forges: [],
+        apps: [],
+      },
+      discoverAppModal: {
+        isShown: false,
+        app: null,
+        initialForgeId: "",
+        fromDeepLink: false,
+      },
+      discoverInstallModal: {
+        isShown: false,
+        app: null,
+        variant: null,
+        forge: null,
+      },
+      pendingInstallSource: "",
+      pendingDeepLink: null,
+      latestListModulesEventId: "",
+      discoverNotice: null,
       loading: {
         listModules: true,
         cleanRepositoriesCache: false,
         listCoreModules: true,
+        listCatalog: false,
+        enableCatalog: false,
       },
       error: {
         listModules: "",
@@ -463,6 +650,7 @@ export default {
         listCoreModules: "",
         updateCore: "",
         updateModules: "",
+        listCatalog: "",
       },
     };
   },
@@ -476,6 +664,47 @@ export default {
     },
     csbUpdatesSelected() {
       return this.q.view === "updates";
+    },
+    csbDiscoverSelected() {
+      return this.q.view === "discover";
+    },
+    communitySearchMatches() {
+      const q = (this.q.search || "").trim().toLowerCase();
+      if (
+        q.length < 2 ||
+        !this.catalog.enabled ||
+        this.catalog.fetchError ||
+        !this.catalog.apps.length
+      ) {
+        return [];
+      }
+      const localSources = new Set(this.modules.map((m) => m.source));
+      return this.catalog.apps.filter((app) => {
+        const variants = app.variants || [];
+        const hasStableNonLocal = variants.some(
+          (v) => Boolean(v.stable) && !localSources.has(v.source)
+        );
+        if (!hasStableNonLocal) {
+          return false;
+        }
+        if (app.id.toLowerCase().includes(q)) {
+          return true;
+        }
+        if ((app.categories || []).some((c) => c.toLowerCase().includes(q))) {
+          return true;
+        }
+        return variants.some((v) => {
+          const desc = v.description
+            ? Object.values(v.description).join(" ")
+            : "";
+          return (
+            (v.name || "").toLowerCase().includes(q) ||
+            (v.developer || "").toLowerCase().includes(q) ||
+            desc.toLowerCase().includes(q) ||
+            (v.forges || []).some((f) => f.toLowerCase().includes(q))
+          );
+        });
+      });
     },
     loadingUpdates() {
       return this.loading.listModules || this.loading.listCoreModules;
@@ -536,10 +765,12 @@ export default {
     next((vm) => {
       vm.watchQueryData(vm);
       vm.queryParamsToDataForCore(vm, to.query);
+      vm.handleRouteQuery(to.query);
     });
   },
   beforeRouteUpdate(to, from, next) {
     this.queryParamsToDataForCore(this, to.query);
+    this.handleRouteQuery(to.query);
     next();
   },
   created() {
@@ -552,10 +783,23 @@ export default {
       this.loading.listModules = true;
       this.error.listModules = "";
       const taskAction = "list-modules";
+      const eventId = this.getUuid();
+      this.latestListModulesEventId = eventId;
 
-      // register to task completion
-      this.$root.$once(taskAction + "-completed", this.listModulesCompleted);
-      this.$root.$once(taskAction + "-aborted", this.listModulesAborted);
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        completed: (taskContext, taskResult) => {
+          if (eventId !== this.latestListModulesEventId) {
+            return;
+          }
+          this.listModulesCompleted(taskContext, taskResult);
+        },
+        aborted: (taskResult) => {
+          if (eventId !== this.latestListModulesEventId) {
+            return;
+          }
+          this.listModulesAborted(taskResult);
+        },
+      });
 
       const res = await to(
         this.createClusterTask({
@@ -563,15 +807,18 @@ export default {
           extra: {
             title: this.$t("action." + taskAction),
             isNotificationHidden: true,
+            eventId,
           },
         })
       );
       const err = res[0];
 
       if (err) {
+        cleanup();
         console.error(`error creating task ${taskAction}`, err);
         this.error.listModules = this.getErrorMessage(err);
         this.loading.listModules = false;
+        this.pendingInstallSource = "";
         return;
       }
     },
@@ -580,6 +827,7 @@ export default {
       // the cluster-wide automatic updates flags travel with this output
       this.loading.listModules = false;
       this.loading.listCoreModules = false;
+      this.pendingInstallSource = "";
       this.error.listModules = this.$t("error.generic_error");
     },
     // List repositories to show the warning inline message in case some of them have testing switch turned on
@@ -626,6 +874,19 @@ export default {
       if (modules.length) {
         this.applyUpdatesIsActive = !!modules[0].apply_updates_is_active;
         this.subscriptionIsActive = !!modules[0].subscription_is_active;
+      }
+      if (this.pendingInstallSource) {
+        const targetSource = this.pendingInstallSource;
+        this.pendingInstallSource = "";
+        const matched = modules.find((m) => m.source === targetSource);
+        if (matched) {
+          this.handoffToInstallModal(matched);
+        } else {
+          this.discoverNotice = {
+            title: this.$t("software_center.discover_no_installable_version"),
+            description: targetSource,
+          };
+        }
       }
       this.listCoreModules();
     },
@@ -707,6 +968,12 @@ export default {
       this.loading.listCoreModules = false;
     },
     searchApp(query) {
+      // keep search scoped inside Discover when the Discover tab is active
+      if (this.q.view === "discover") {
+        this.ensureCatalogLoaded();
+        return;
+      }
+
       // clean query
       const cleanRegex = /[^a-zA-Z0-9]/g;
       const queryText = query.replace(cleanRegex, "");
@@ -724,6 +991,11 @@ export default {
 
       // show search results
       this.q.view = "search";
+
+      // lazy-load community catalog for unified global search results
+      if (queryText.length >= 2) {
+        this.ensureCatalogLoaded();
+      }
 
       // search
       this.searchResults = this.modules.filter((app) => {
@@ -768,8 +1040,279 @@ export default {
       }
     },
     contentSwitcherSelected(value) {
-      this.q.search = "";
-      this.q.view = value;
+      if (value !== this.q.view) {
+        this.q.search = "";
+        this.q.view = value;
+      }
+      if (value === "discover") {
+        this.ensureCatalogLoaded();
+      }
+    },
+    isAccountProviderApp(app) {
+      if (
+        app &&
+        app.versions &&
+        app.versions[0] &&
+        app.versions[0].labels &&
+        app.versions[0].labels["org.nethserver.flags"]
+      ) {
+        return app.versions[0].labels["org.nethserver.flags"].includes(
+          "account_provider"
+        );
+      }
+      return false;
+    },
+    handoffToInstallModal(localModule) {
+      if (this.isAccountProviderApp(localModule)) {
+        this.discoverNotice = {
+          title: localModule.name,
+          description: this.$t(
+            "software_center.discover_account_provider_redirect"
+          ),
+          actionLabel: this.$t("domains.title"),
+          route: "/domains",
+        };
+        return;
+      }
+      if (!localModule.versions || !localModule.versions.length) {
+        this.discoverNotice = {
+          title: this.$t("software_center.discover_no_installable_version"),
+          description:
+            (localModule.no_version_reason &&
+              localModule.no_version_reason.message &&
+              this.$te(
+                "software_center.no_version_reason." +
+                  localModule.no_version_reason.message
+              ) &&
+              this.$t(
+                "software_center.no_version_reason." +
+                  localModule.no_version_reason.message,
+                localModule.no_version_reason.params || {}
+              )) ||
+            localModule.name,
+        };
+        return;
+      }
+      this.openInstallModal(localModule);
+    },
+    onDiscoverNoticeAction() {
+      if (this.discoverNotice && this.discoverNotice.route) {
+        const target = this.discoverNotice.route;
+        this.discoverNotice = null;
+        this.$router.push(target);
+      }
+    },
+    handleRouteQuery(query) {
+      if (!query) {
+        return;
+      }
+      if (query.app) {
+        this.pendingDeepLink = {
+          app: String(query.app),
+          forge: query.forge ? String(query.forge) : "",
+        };
+        this.q.view = "discover";
+        this.ensureCatalogLoaded();
+        if (this.catalogLoaded) {
+          this.consumePendingDeepLink();
+        }
+      } else if (query.view === "discover") {
+        this.ensureCatalogLoaded();
+      }
+    },
+    ensureCatalogLoaded() {
+      if (!this.catalogLoaded && !this.loading.listCatalog) {
+        this.listCatalog(false);
+      }
+    },
+    async listCatalog(forceRefresh = false) {
+      this.loading.listCatalog = true;
+      this.error.listCatalog = "";
+      const taskAction = "list-catalog";
+      const eventId = this.getUuid();
+
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        aborted: () => {
+          this.loading.listCatalog = false;
+          this.error.listCatalog = this.$t("error.generic_error");
+        },
+        completed: (taskContext, taskResult) => {
+          const out = taskResult.output || {};
+          this.catalog.enabled = Boolean(out.enabled);
+          this.catalog.url = out.url || "";
+          this.catalog.subscriptionIsActive = Boolean(
+            out.subscription_is_active
+          );
+          this.catalog.fetchError = out.fetch_error || "";
+          this.catalog.forges = out.forges || [];
+          this.catalog.apps = out.apps || [];
+          this.catalogLoaded = true;
+          this.loading.listCatalog = false;
+          this.consumePendingDeepLink();
+        },
+      });
+
+      const res = await to(
+        this.createClusterTask({
+          action: taskAction,
+          data: {
+            force_refresh: Boolean(forceRefresh),
+          },
+          extra: {
+            title: this.$t("action." + taskAction),
+            isNotificationHidden: true,
+            eventId,
+          },
+        })
+      );
+      if (res[0]) {
+        cleanup();
+        console.error(`error creating task ${taskAction}`, res[0]);
+        this.error.listCatalog = this.getErrorMessage(res[0]);
+        this.loading.listCatalog = false;
+      }
+    },
+    consumePendingDeepLink() {
+      if (!this.pendingDeepLink || !this.catalogLoaded) {
+        return;
+      }
+      // keep pendingDeepLink until the admin opts in so enabling inline opens the app
+      if (!this.catalog.enabled || this.catalog.fetchError) {
+        return;
+      }
+      const dl = this.pendingDeepLink;
+      this.pendingDeepLink = null;
+      const needle = dl.app.toLowerCase();
+      const matched = this.catalog.apps.find(
+        (a) => a.id.toLowerCase() === needle
+      );
+      if (matched) {
+        this.openDiscoverAppModal(matched, {
+          initialForgeId: dl.forge,
+          fromDeepLink: true,
+        });
+      } else {
+        this.discoverNotice = {
+          title: this.$t("software_center.discover_deeplink_not_found", {
+            app: dl.app,
+          }),
+          description: "",
+        };
+      }
+    },
+    async enableCatalogInline() {
+      this.loading.enableCatalog = true;
+      this.error.listCatalog = "";
+      const taskAction = "set-app-catalog";
+      const eventId = this.getUuid();
+
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        aborted: () => {
+          this.loading.enableCatalog = false;
+          this.error.listCatalog = this.$t("error.generic_error");
+        },
+        validationFailed: () => {
+          this.loading.enableCatalog = false;
+          this.error.listCatalog = this.$t("error.generic_error");
+        },
+        completed: () => {
+          this.loading.enableCatalog = false;
+          this.listCatalog(true);
+        },
+      });
+
+      const res = await to(
+        this.createClusterTask({
+          action: taskAction,
+          data: {
+            enabled: true,
+          },
+          extra: {
+            title: this.$t("action." + taskAction),
+            description: this.$t("common.processing"),
+            eventId,
+          },
+        })
+      );
+      if (res[0]) {
+        cleanup();
+        this.loading.enableCatalog = false;
+        this.error.listCatalog = this.getErrorMessage(res[0]);
+      }
+    },
+    openDiscoverAppModal(app, options = {}) {
+      this.discoverNotice = null;
+      this.discoverAppModal = {
+        isShown: true,
+        app,
+        initialForgeId: options.initialForgeId || "",
+        fromDeepLink: Boolean(options.fromDeepLink),
+      };
+    },
+    onDiscoverInstall({ app, variant }) {
+      this.discoverAppModal.isShown = false;
+      this.discoverNotice = null;
+      const forgeId = (variant.forges && variant.forges[0]) || "";
+      const forge = this.catalog.forges.find((f) => f.id === forgeId) || null;
+      const forgeReady = Boolean(
+        forge && forge.enabled && (!variant.testing_only || forge.testing)
+      );
+
+      if (forgeReady) {
+        const localModule = this.modules.find(
+          (m) => m.source === variant.source
+        );
+        if (localModule) {
+          this.handoffToInstallModal(localModule);
+          return;
+        }
+        this.pendingInstallSource = variant.source;
+        this.cleanRepositoriesCache();
+        return;
+      }
+
+      if (forge) {
+        this.discoverInstallModal = {
+          isShown: true,
+          app,
+          variant,
+          forge,
+        };
+      }
+    },
+    onDiscoverReadyToInstall({ variant }) {
+      this.discoverInstallModal.isShown = false;
+      this.pendingInstallSource = variant.source;
+      this.listRepositories();
+      this.listModules();
+      this.listCatalog(false);
+    },
+    onInstallationCompleted() {
+      this.listModules();
+      if (this.catalogLoaded) {
+        this.listCatalog(false);
+      }
+    },
+    openCommunitySearchInDiscover() {
+      this.q.view = "discover";
+      this.ensureCatalogLoaded();
+    },
+    goToInstalledFromDiscover(app) {
+      this.discoverAppModal.isShown = false;
+      const local = this.modules.find(
+        (m) =>
+          (app.variants || []).some((v) => v.source === m.source) &&
+          m.installed &&
+          m.installed.length
+      );
+      if (local) {
+        this.$router.push({
+          name: "SoftwareCenterAppInstances",
+          params: { appName: local.name },
+        });
+      } else {
+        this.q.view = "installed";
+      }
     },
     goToUpdates() {
       this.$router.replace("/software-center?view=updates");
@@ -886,11 +1429,15 @@ export default {
     },
     cleanRepositoriesCacheAborted(taskResult, taskContext) {
       this.loading.cleanRepositoriesCache = false;
+      this.pendingInstallSource = "";
       console.error(`${taskContext.action} aborted`, taskResult);
     },
     cleanRepositoriesCacheCompleted() {
       this.loading.cleanRepositoriesCache = false;
       this.listModules();
+      if (this.catalogLoaded) {
+        this.listCatalog(true);
+      }
     },
     showSoftwareCenterCoreApps() {
       this.$router.push("/software-center/core-apps");
@@ -919,6 +1466,28 @@ export default {
 
 .search-results-title {
   margin-top: $spacing-07;
+  margin-bottom: $spacing-03;
+}
+
+.discover-empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: $spacing-03;
+  flex-wrap: wrap;
+}
+
+.community-search-section {
+  margin-top: $spacing-07;
+  padding-top: $spacing-05;
+  border-top: 1px solid $ui-03;
+}
+
+.community-search-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: $spacing-03;
   margin-bottom: $spacing-03;
 }
 </style>

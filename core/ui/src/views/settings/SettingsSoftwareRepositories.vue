@@ -55,6 +55,121 @@
       </div>
       <div class="bx--row">
         <div class="bx--col-lg-16">
+          <cv-tile :light="true" class="mg-bottom-md">
+            <h4 class="mg-bottom-sm">
+              {{ $t("settings_sw_repositories.app_catalog_title") }}
+            </h4>
+            <p class="mg-bottom-md">
+              {{ $t("settings_sw_repositories.app_catalog_description") }}
+            </p>
+            <NsInlineNotification
+              v-if="error.listCatalog"
+              kind="error"
+              :title="$t('action.list-catalog')"
+              :description="error.listCatalog"
+              :showCloseButton="false"
+            />
+            <NsInlineNotification
+              v-if="catalog.enabled && catalog.fetchError"
+              kind="error"
+              :title="$t('software_center.discover_catalog_unreachable_title')"
+              :description="
+                $t('software_center.discover_catalog_unreachable_description', {
+                  url: catalog.url,
+                })
+              "
+              :showCloseButton="false"
+            />
+            <NsInlineNotification
+              v-if="
+                catalogLoaded &&
+                catalog.subscriptionIsActive &&
+                !catalog.enabled
+              "
+              kind="info"
+              :title="
+                $t('settings_sw_repositories.app_catalog_subscription_title')
+              "
+              :description="
+                $t(
+                  'settings_sw_repositories.app_catalog_subscription_description'
+                )
+              "
+              :showCloseButton="false"
+            />
+            <NsInlineNotification
+              v-if="error.setAppCatalog"
+              kind="error"
+              :title="$t('action.set-app-catalog')"
+              :description="error.setAppCatalog"
+              :showCloseButton="false"
+            />
+            <cv-form @submit.prevent="saveAppCatalog">
+              <cv-toggle
+                :label="$t('settings_sw_repositories.app_catalog_status')"
+                value="catalogEnabled"
+                :form-item="true"
+                v-model="catalog.enabled"
+                :disabled="
+                  !catalogLoaded || loading.listCatalog || loading.setAppCatalog
+                "
+              >
+                <template slot="text-left">{{
+                  $t("common.disabled")
+                }}</template>
+                <template slot="text-right">{{
+                  $t("common.enabled")
+                }}</template>
+              </cv-toggle>
+              <cv-text-input
+                :label="$t('settings_sw_repositories.app_catalog_url')"
+                :helper-text="
+                  $t('settings_sw_repositories.app_catalog_url_helper', {
+                    url: catalog.defaultUrl,
+                  })
+                "
+                v-model.trim="catalog.url"
+                :invalid-message="error.catalogUrl ? $t(error.catalogUrl) : ''"
+                :disabled="
+                  !catalogLoaded || loading.listCatalog || loading.setAppCatalog
+                "
+                ref="catalogUrl"
+              />
+              <div class="catalog-actions mg-top-md">
+                <NsButton
+                  kind="primary"
+                  size="field"
+                  :icon="Save20"
+                  :loading="loading.setAppCatalog"
+                  :disabled="
+                    !catalogLoaded ||
+                    loading.listCatalog ||
+                    loading.setAppCatalog
+                  "
+                  >{{ $t("common.save") }}</NsButton
+                >
+                <NsButton
+                  kind="ghost"
+                  size="field"
+                  type="button"
+                  :disabled="
+                    !catalogLoaded ||
+                    loading.listCatalog ||
+                    loading.setAppCatalog ||
+                    catalog.url === catalog.defaultUrl
+                  "
+                  @click="resetCatalogUrl"
+                  >{{
+                    $t("settings_sw_repositories.reset_default_url")
+                  }}</NsButton
+                >
+              </div>
+            </cv-form>
+          </cv-tile>
+        </div>
+      </div>
+      <div class="bx--row">
+        <div class="bx--col-lg-16">
           <cv-tile :light="true">
             <div class="toolbar">
               <NsButton
@@ -63,8 +178,19 @@
                 :icon="Add20"
                 @click="showCreateRepoModal()"
                 :disabled="loading.repositories"
+                class="mg-right-sm"
                 >{{
                   $t("settings_sw_repositories.create_repository")
+                }}</NsButton
+              >
+              <NsButton
+                v-if="catalogLoaded && catalog.enabled && !catalog.fetchError"
+                kind="tertiary"
+                :icon="Catalog20"
+                @click="isShownBrowseForgesModal = true"
+                :disabled="loading.listCatalog"
+                >{{
+                  $t("settings_sw_repositories.browse_community_repositories")
                 }}</NsButton
               >
             </div>
@@ -272,11 +398,20 @@
         $t("settings_sw_repositories.create_repository")
       }}</template>
     </NsModal>
+    <BrowseCommunityRepositoriesModal
+      :isShown="isShownBrowseForgesModal"
+      :forges="catalog.forges"
+      :loading="loading.listCatalog"
+      @close="isShownBrowseForgesModal = false"
+      @repositoryChanged="onCommunityRepositoryChanged"
+    />
   </div>
 </template>
 
 <script>
 import to from "await-to-js";
+import BrowseCommunityRepositoriesModal from "@/components/settings/BrowseCommunityRepositoriesModal.vue";
+import TaskEventsMixin from "@/mixins/taskEvents";
 import {
   QueryParamService,
   UtilService,
@@ -287,12 +422,16 @@ import {
 
 export default {
   name: "SettingsSoftwareRepositories",
+  components: {
+    BrowseCommunityRepositoriesModal,
+  },
   mixins: [
     TaskService,
     UtilService,
     IconService,
     QueryParamService,
     PageTitleService,
+    TaskEventsMixin,
   ],
   pageTitle() {
     return this.$t("settings_sw_repositories.title");
@@ -309,17 +448,32 @@ export default {
       tablePage: [],
       tableColumns: ["name", "url", "status"],
       repoToDelete: null,
+      isShownBrowseForgesModal: false,
+      catalogLoaded: false,
+      catalog: {
+        enabled: false,
+        url: "",
+        defaultUrl: "https://nethserver.github.io/ns8-apps/catalog.json",
+        subscriptionIsActive: false,
+        fetchError: "",
+        forges: [],
+      },
       loading: {
         repositories: true,
         createRepository: false,
         editRepository: false,
+        listCatalog: true,
+        setAppCatalog: false,
       },
       error: {
         name: "",
         url: "",
+        catalogUrl: "",
+        listCatalog: "",
         listRepositories: "",
         addRepository: "",
         alterRepository: "",
+        setAppCatalog: "",
       },
     };
   },
@@ -351,8 +505,125 @@ export default {
   },
   created() {
     this.listRepositories();
+    this.listCatalog();
   },
   methods: {
+    async listCatalog() {
+      this.loading.listCatalog = true;
+      this.error.listCatalog = "";
+      const taskAction = "list-catalog";
+      const eventId = this.getUuid();
+
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        completed: (taskContext, taskResult) => {
+          const out = taskResult.output || {};
+          this.catalog.enabled = Boolean(out.enabled);
+          this.catalog.url = out.url || this.catalog.defaultUrl;
+          this.catalog.defaultUrl = out.default_url || this.catalog.defaultUrl;
+          this.catalog.subscriptionIsActive = Boolean(
+            out.subscription_is_active
+          );
+          this.catalog.fetchError = out.fetch_error || "";
+          this.catalog.forges = out.forges || [];
+          this.catalogLoaded = true;
+          this.loading.listCatalog = false;
+        },
+        aborted: () => {
+          this.error.listCatalog = this.$t("error.generic_error");
+          this.loading.listCatalog = false;
+        },
+      });
+
+      const res = await to(
+        this.createClusterTask({
+          action: taskAction,
+          data: {},
+          extra: {
+            title: this.$t("action." + taskAction),
+            isNotificationHidden: true,
+            eventId,
+          },
+        })
+      );
+      if (res[0]) {
+        cleanup();
+        console.error(`error creating task ${taskAction}`, res[0]);
+        this.error.listCatalog = this.getErrorMessage(res[0]);
+        this.loading.listCatalog = false;
+      }
+    },
+    resetCatalogUrl() {
+      this.catalog.url = this.catalog.defaultUrl;
+      this.error.catalogUrl = "";
+    },
+    async saveAppCatalog() {
+      this.error.setAppCatalog = "";
+      this.error.catalogUrl = "";
+
+      if (this.catalog.url && !/^https:\/\//i.test(this.catalog.url)) {
+        this.error.catalogUrl = "settings_sw_repositories.invalid_catalog_url";
+        this.focusElement("catalogUrl");
+        return;
+      }
+
+      this.loading.setAppCatalog = true;
+      const taskAction = "set-app-catalog";
+      const eventId = this.getUuid();
+
+      const cleanup = this.registerTaskListeners(taskAction, eventId, {
+        aborted: () => {
+          this.loading.setAppCatalog = false;
+          this.error.setAppCatalog = this.$t("error.generic_error");
+        },
+        validationFailed: (validationErrors) => {
+          this.loading.setAppCatalog = false;
+          let handledUrl = false;
+          for (const err of validationErrors || []) {
+            if (err.parameter === "url") {
+              this.error.catalogUrl = "settings_sw_repositories." + err.error;
+              this.focusElement("catalogUrl");
+              handledUrl = true;
+            }
+          }
+          if (!handledUrl) {
+            this.error.setAppCatalog = this.$t("error.generic_error");
+          }
+        },
+        completed: () => {
+          this.loading.setAppCatalog = false;
+          this.listCatalog();
+        },
+      });
+
+      const res = await to(
+        this.createClusterTask({
+          action: taskAction,
+          data: {
+            enabled: this.catalog.enabled,
+            url: this.catalog.url,
+          },
+          extra: {
+            title: this.$t("action." + taskAction),
+            description: this.$t("common.processing"),
+            eventId,
+          },
+        })
+      );
+      if (res[0]) {
+        cleanup();
+        this.loading.setAppCatalog = false;
+        this.error.setAppCatalog = this.getErrorMessage(res[0]);
+      }
+    },
+    clearCreateRepoErrors() {
+      this.error.name = "";
+      this.error.url = "";
+      this.error.addRepository = "";
+    },
+    onCommunityRepositoryChanged() {
+      this.listRepositories();
+      this.listCatalog();
+    },
     addRepositoryValidationFailed(validationErrors) {
       // enable "Create repository" button
       this.loading.createRepository = false;
@@ -374,7 +645,7 @@ export default {
       }
     },
     showCreateRepoModal() {
-      this.clearErrors(this);
+      this.clearCreateRepoErrors();
       this.q.isShownCreateRepoModal = true;
     },
     async listRepositories() {
@@ -412,7 +683,7 @@ export default {
       this.loading.repositories = false;
     },
     validateNewRepository() {
-      this.clearErrors(this);
+      this.clearCreateRepoErrors();
       let isValidationOk = true;
 
       if (!this.q.newRepoName) {
@@ -537,6 +808,7 @@ export default {
           data: {
             name: repo.name,
             status: !repo.status,
+            testing: Boolean(repo.testing),
           },
           extra: {
             title: notificationTitle,
@@ -558,6 +830,7 @@ export default {
       this.q.newRepoUrl = "";
       this.q.isNewRepoEnabled = true;
       this.listRepositories();
+      this.listCatalog();
     },
     alterRepositoryAborted(taskResult, taskContext) {
       console.error(`${taskContext.action} aborted`, taskResult);
@@ -566,6 +839,7 @@ export default {
     },
     alterRepositoryCompleted() {
       this.listRepositories();
+      this.listCatalog();
     },
     willDeleteRepository(repo) {
       const timeout = setTimeout(() => {
@@ -611,6 +885,7 @@ export default {
     },
     removeRepositoryCompleted() {
       this.listRepositories();
+      this.listCatalog();
     },
     cancelDeleteRepository() {
       clearTimeout(this.repoToDelete.timeout);
@@ -627,5 +902,12 @@ export default {
 .break-word {
   word-wrap: break-word;
   max-width: 20vw;
+}
+
+.catalog-actions {
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  flex-wrap: wrap;
 }
 </style>
