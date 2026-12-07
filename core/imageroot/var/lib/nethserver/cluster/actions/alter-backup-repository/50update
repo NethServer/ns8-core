@@ -73,10 +73,19 @@ def main():
                 "rclone_conf_secret": rclone_conf,
             },
         })
-    node_task_results = agent.tasks.runp(
-        validation_tasks,
-        endpoint="redis://cluster-leader",
-    )
+    try:
+        node_task_results = agent.tasks.runp(
+            validation_tasks,
+            endpoint="redis://cluster-leader",
+        )
+    except Exception as ex:
+        # With a single task, runp() raises instead of returning the exception
+        node_task_results = [ex]
+    # A task that could not be sent counts as a failed check
+    node_task_results = [
+        {'exit_code': -1, 'error': str(ntr), 'output': ''} if isinstance(ntr, Exception) else ntr
+        for ntr in node_task_results
+    ]
     # Fail if all nodes cannot reach the backup repository:
     if all(ntr["exit_code"] != 0 for ntr in node_task_results):
         print(*(ntr['error'] for ntr in node_task_results), file=sys.stderr, sep='\n')
