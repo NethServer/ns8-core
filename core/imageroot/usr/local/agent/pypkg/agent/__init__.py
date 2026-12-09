@@ -30,6 +30,7 @@ import ipaddress
 import csv
 import traceback
 import shlex
+import functools
 import warnings
 import agent.tasks
 import socket
@@ -212,6 +213,16 @@ def run_helper(*args, log_command=True, **kwargs):
 
     return subprocess.CompletedProcess(args, proc.returncode)
 
+@functools.cache
+def _get_podman_graph_driver():
+    """Return the storage driver name of the agent's Podman instance, or
+    an empty string if Podman cannot tell it. The driver is fixed when
+    the storage is created and recorded in the Podman database, which
+    wins over storage.conf: only Podman knows it for sure."""
+    proc = subprocess.run(['podman', 'info', '--format', '{{.Store.GraphDriverName}}'],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 else ''
+
 def prepare_restic_command(rdb, repository, repo_path, podman_args, restic_args):
     """Return a full podman command line with arguments to run Restic in a
     temporary container, and a dictionary of expected environment
@@ -264,10 +275,15 @@ def prepare_restic_command(rdb, repository, repo_path, podman_args, restic_args)
     # storage: they must not pass --storage-opt, as it replaces the
     # storage options configured for the node. The store path must match
     # the one of node/bin/update-restic-store.
+    # The store requires the overlay storage driver: rootless agents
+    # with another driver (e.g. vfs, the default of Podman 4 on Debian
+    # 12) pull the image from the registry, as before the store existed.
     restic_store = '/var/lib/nethserver/node/restic-store/' + ''.join(
         c if (c.isascii() and c.isalnum()) or c in '._-' else '_'
         for c in core_env["RESTIC_IMAGE"])
-    if os.geteuid() != 0 and os.path.isfile(restic_store + '/image-id'):
+    if (os.geteuid() != 0
+        and os.path.isfile(restic_store + '/image-id')
+        and _get_podman_graph_driver() == 'overlay'):
         podman_cmd.append(f'--storage-opt=overlay.additionalimagestore={restic_store}')
     podman_cmd.extend(['run',
         '--interactive', '--rm', '--replace', f'--name={container_name}',
