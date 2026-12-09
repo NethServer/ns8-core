@@ -80,6 +80,12 @@ if [[ "${PLATFORM_ID}" == "platform:el9" ]]; then
     dnf update -y # Fix SELinux issues with basic packages
     dnf install -y wireguard-tools podman curl jq openssl firewalld pciutils python3.11 fio
     systemctl enable --now firewalld
+    # Post-quantum key exchange (ML-KEM) for SSH and system TLS; keep custom policies.
+    # update-crypto-policies restarts sshd by itself
+    crypto_policy=$(update-crypto-policies --show)
+    if [[ -f /usr/share/crypto-policies/policies/modules/PQ.pmod && "${crypto_policy%%:*}" =~ ^(DEFAULT|LEGACY)$ && "${crypto_policy}" != "DEFAULT:PQ" ]]; then
+        update-crypto-policies --set DEFAULT:PQ
+    fi
 elif [[ "${ID}" == "debian" && "${VERSION_ID}" == "13" ]]; then
     apt-get update
     apt-get -y install gnupg2
