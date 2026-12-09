@@ -6,17 +6,23 @@
 import os
 import socket
 import subprocess
+import tempfile
 
 PSK_PATH = '/etc/nethserver/wg0.psk'
 PSK_REDIS_KEY = 'private/nodes/vpn_psk'
 
 def write_psk(psk, path=PSK_PATH):
     """Write the cluster VPN preshared key to a root-only file"""
-    fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600) # in case the file already existed
-    with os.fdopen(fd, 'w') as fpsk:
-        fpsk.write(psk + '\n')
-    os.rename(path + '.new', path)
+    # mkstemp creates a unique 0600 file: concurrent writers do not clash
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.wg0.psk.')
+    try:
+        with os.fdopen(fd, 'w') as fpsk:
+            fpsk.write(psk + '\n')
+            fpsk.flush()
+        os.replace(tmp_path, path)
+    except BaseException:
+        os.unlink(tmp_path)
+        raise
 
 def read_psk(path=PSK_PATH):
     """Return the cluster VPN preshared key from file, or an empty string"""
