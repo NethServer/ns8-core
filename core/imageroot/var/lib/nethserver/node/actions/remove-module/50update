@@ -41,6 +41,18 @@ if [[ -z $uid ]]; then # Rootfull module
         podman volume ls | grep -o "${mid}-\w*" | xargs -r -- podman volume rm || :
     fi
 else # Rootless module
+    # A PAM session of the module user, like the one runagent opens for
+    # refresh-module-metrics, makes logind start user@UID again. That
+    # start job replaces our stop job and "systemctl stop" fails with
+    # "Job canceled". Refuse starts that are not dependencies until the
+    # user is gone. Masking is not an option: it drops the definition of
+    # the running unit, and /run/user/UID goes away while the module
+    # containers are still stopping.
+    dropin="/run/systemd/system/user@${uid}.service.d"
+    trap 'rm -rf "${dropin}"; systemctl daemon-reload' EXIT
+    mkdir -p "${dropin}"
+    printf '[Unit]\nRefuseManualStart=yes\n' > "${dropin}/90-removing.conf"
+    systemctl daemon-reload
     loginctl disable-linger "${mid}"
     systemctl stop "user@${uid}.service"
     loginctl terminate-user "${mid}" &>/dev/null || :
