@@ -54,6 +54,9 @@ else # Rootless module
     trap '(( ${#timers[@]} == 0 )) || systemctl start "${timers[@]}"' EXIT
     systemctl stop refresh-module-metrics.timer refresh-module-metrics.service \
         refresh-volume-metrics.timer refresh-volume-metrics.service
+    # A run stopped halfway leaves its service failed: that is not an error
+    systemctl reset-failed refresh-module-metrics.service \
+        refresh-volume-metrics.service
     loginctl disable-linger "${mid}"
     systemctl stop "user@${uid}.service"
     loginctl terminate-user "${mid}" &>/dev/null || :
