@@ -23,7 +23,8 @@
             "last_seen": 1631198401,
             "rcvd": 5989132,
             "sent": 6097216,
-            "keepalive": 25
+            "keepalive": 25,
+            "psk": true
           }
         },
         {
@@ -123,6 +124,10 @@
               "keepalive": {
                 "description": "Seconds of persistent keepalive",
                 "type": "integer"
+              },
+              "psk": {
+                "description": "True if the WireGuard link between the leader and this worker node uses a preshared key. Missing for the leader node and for nodes without a VPN peer",
+                "type": "boolean"
               }
             },
             "required": [

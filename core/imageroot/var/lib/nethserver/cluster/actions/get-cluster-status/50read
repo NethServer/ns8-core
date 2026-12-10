@@ -127,6 +127,8 @@ for line in proc.stdout.readlines():
         vpn[kvpn]['vpn']['rcvd'] = _get_int_def(parts[5], 0)
         vpn[kvpn]['vpn']['sent'] = _get_int_def(parts[6], 0)
         vpn[kvpn]['vpn']['keepalive'] = _get_int_def(parts[7], 0)
+        # Report only whether the link uses a preshared key, never the key
+        vpn[kvpn]['vpn']['psk'] = parts[1] != '(none)'
 
     i = i+1
 

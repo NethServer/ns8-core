@@ -171,6 +171,43 @@
                     <span>{{ nodeStatus.vpn_listen_port }}</span>
                   </div>
                 </template>
+                <template
+                  v-if="
+                    !loading.clusterStatus &&
+                    !isLeader &&
+                    typeof vpnInfo.psk === 'boolean'
+                  "
+                >
+                  <div class="mg-bottom-lg">
+                    <span class="label">
+                      {{ $t("node_detail.preshared_key") }}
+                      <cv-interactive-tooltip
+                        alignment="start"
+                        direction="bottom"
+                        class="info"
+                      >
+                        <template slot="trigger">
+                          <Information16 />
+                        </template>
+                        <template slot="content">
+                          <p>{{ $t("node_detail.preshared_key_tooltip") }}</p>
+                          <cv-link
+                            :href="pskDocUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {{ $t("node_detail.preshared_key_doc_link") }}
+                          </cv-link>
+                        </template>
+                      </cv-interactive-tooltip>
+                    </span>
+                    <span>{{
+                      vpnInfo.psk
+                        ? $t("node_detail.preshared_key_enabled")
+                        : $t("node_detail.preshared_key_disabled")
+                    }}</span>
+                  </div>
+                </template>
               </template>
             </cv-tile>
             <cv-tile class="md:col-span-2" :light="true">
@@ -600,6 +637,9 @@ export default {
     };
   },
   computed: {
+    pskDocUrl() {
+      return "https://docs.nethserver.org/docs/administrator-manual/configuration/post_quantum#cluster-vpn-existing-nodes";
+    },
     i18nTableColumnsAlarms() {
       return this.tableColumnsAlarms.map((column) => {
         return this.$t("node_detail.col_" + column);
