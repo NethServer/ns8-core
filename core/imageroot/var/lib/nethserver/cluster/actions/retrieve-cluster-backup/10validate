@@ -61,8 +61,10 @@ else:
 
 # check if the file is a valid gpg file
 pf = subprocess.run(['file', '-b0', tmp_dump], env={"LANG": "C"}, capture_output = True)
-if not 'GPG' in pf.stdout.decode('ASCII'):
-    errors.append({'field':'backup_file', 'parameter':'backup_file', 'value': request['file'], 'error':'not_valid_gpg_file'})
+fdesc = pf.stdout.decode('ASCII', errors='replace')
+# GnuPG 2.4 uses a SHA512 S2K hash, which file(1) labels "PGP" instead of "GPG"
+if not ('GPG' in fdesc or 'PGP' in fdesc):
+    errors.append({'field':'backup_file', 'parameter':'backup_file', 'value': request.get('url', ''), 'error':'not_valid_gpg_file'})
 
 # skip check if not a valid gpg file
 if not errors:
