@@ -179,25 +179,33 @@
                   "
                 >
                   <div class="mg-bottom-lg">
-                    <span class="label">{{
-                      $t("node_detail.preshared_key")
-                    }}</span>
-                    <span v-if="vpnInfo.psk">{{
-                      $t("node_detail.preshared_key_enabled")
-                    }}</span>
-                    <template v-else>
-                      <span>{{
-                        $t("node_detail.preshared_key_disabled")
-                      }}</span>
-                      <cv-link
-                        :href="pskDocUrl"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="mg-left-sm"
+                    <span class="label">
+                      {{ $t("node_detail.preshared_key") }}
+                      <cv-interactive-tooltip
+                        alignment="start"
+                        direction="bottom"
+                        class="info"
                       >
-                        {{ $t("node_detail.preshared_key_how_to_enable") }}
-                      </cv-link>
-                    </template>
+                        <template slot="trigger">
+                          <Information16 />
+                        </template>
+                        <template slot="content">
+                          <p>{{ $t("node_detail.preshared_key_tooltip") }}</p>
+                          <cv-link
+                            :href="pskDocUrl"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {{ $t("node_detail.preshared_key_doc_link") }}
+                          </cv-link>
+                        </template>
+                      </cv-interactive-tooltip>
+                    </span>
+                    <span>{{
+                      vpnInfo.psk
+                        ? $t("node_detail.preshared_key_enabled")
+                        : $t("node_detail.preshared_key_disabled")
+                    }}</span>
                   </div>
                 </template>
               </template>
