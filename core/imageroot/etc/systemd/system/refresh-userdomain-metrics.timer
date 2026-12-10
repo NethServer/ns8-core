@@ -1,0 +1,10 @@
+[Unit]
+Description=User domain provider probe trigger
+
+[Timer]
+OnCalendar=*:0/2
+AccuracySec=5s
+RandomizedDelaySec=10
+
+[Install]
+WantedBy=timers.target
