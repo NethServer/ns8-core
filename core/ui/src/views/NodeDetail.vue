@@ -171,6 +171,35 @@
                     <span>{{ nodeStatus.vpn_listen_port }}</span>
                   </div>
                 </template>
+                <template
+                  v-if="
+                    !loading.clusterStatus &&
+                    !isLeader &&
+                    typeof vpnInfo.psk === 'boolean'
+                  "
+                >
+                  <div class="mg-bottom-lg">
+                    <span class="label">{{
+                      $t("node_detail.preshared_key")
+                    }}</span>
+                    <span v-if="vpnInfo.psk">{{
+                      $t("node_detail.preshared_key_enabled")
+                    }}</span>
+                    <template v-else>
+                      <span>{{
+                        $t("node_detail.preshared_key_disabled")
+                      }}</span>
+                      <cv-link
+                        :href="pskDocUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="mg-left-sm"
+                      >
+                        {{ $t("node_detail.preshared_key_how_to_enable") }}
+                      </cv-link>
+                    </template>
+                  </div>
+                </template>
               </template>
             </cv-tile>
             <cv-tile class="md:col-span-2" :light="true">
@@ -600,6 +629,9 @@ export default {
     };
   },
   computed: {
+    pskDocUrl() {
+      return "https://docs.nethserver.org/docs/administrator-manual/configuration/post_quantum#cluster-vpn-existing-nodes";
+    },
     i18nTableColumnsAlarms() {
       return this.tableColumnsAlarms.map((column) => {
         return this.$t("node_detail.col_" + column);
