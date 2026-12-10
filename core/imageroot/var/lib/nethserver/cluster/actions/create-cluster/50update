@@ -60,8 +60,11 @@ rdb.hset(f'node/{NODE_ID}/vpn', mapping={
     "public_key": public_key,
     "ip_address": ip_address,
     "destinations": "",
-    "endpoint": endpoint
+    "endpoint": endpoint,
+    "psk": "1",
 })
+# Generate the cluster VPN preshared key, sent to new nodes by add-node
+cluster.vpn.ensure_psk(rdb)
 
 # Update the cluster-localnode record in /etc/hosts
 agent.run_helper('sed', '-i',

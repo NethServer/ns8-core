@@ -104,6 +104,12 @@ peer: nvu810d2Q3LGUwJNmJawXj7u16+JUukgreQo4NCcACc=
 
 Configuration file is saved inside `/etc/wireguard/wg0.conf`, public and private keys are saved inside `/etc/nethserver/wg0.{pub,key}`.
 
+The leader generates a WireGuard preshared key for the cluster, saved inside
+`/etc/nethserver/wg0.psk` and in Redis. A node gets it when it joins the
+cluster, and the link between the node and the leader uses it. Nodes that
+joined before this feature have no `psk` flag in `node/{id}/vpn` and do not
+use it.
+
 The configuration file is initialized by `create-cluster` and `join-node`
 actions. Local modification to the configuration file can be merged into
 the runtime state with the following command:

@@ -66,6 +66,7 @@ response = agent.tasks.run(
         "node_pwh": node_pwh,
         "public_key": public_key,
         "endpoint": endpoint,
+        "vpn_psk": True,
     },
     extra={
         "title": f"add-node {endpoint}" if endpoint else "add-node",
@@ -109,7 +110,7 @@ try:
     peer_hostname, peer_port = join_node_data['leader_endpoint'].rsplit(':', 1)
     socket.getaddrinfo(peer_hostname, peer_port, proto=socket.IPPROTO_UDP)[0][4][0]
 except Exception as ex:
-    print(agent.SD_ERR + "leader_endpoint error:", ex, "DATA", join_node_data, file=sys.stderr)
+    print(agent.SD_ERR + "leader_endpoint error:", ex, "DATA", {k: v for k, v in join_node_data.items() if k != 'vpn_preshared_key'}, file=sys.stderr)
     print(agent.SD_NOTICE + f"After the issue is solved, remove node {node_id} before running a new join attempt.", file=sys.stderr)
     raise
 
