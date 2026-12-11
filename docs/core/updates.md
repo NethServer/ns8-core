@@ -156,6 +156,15 @@ of the `cluster/repository/*` keys: modules from other repositories,
 like `nethforge` or custom ones, are never updated by schedule. Manual
 updates, for example from the UI, still use the enabled repositories.
 
+The repository server assigns each subscription to an update tier, which
+decides how soon a new release reaches it, and returns the tier number
+in the `X-Porthos-Tier` HTTP header of `managed` view responses. The
+leader node saves it in `/var/lib/nethserver/cluster/state/subscription_tier.json`
+and the `cluster/get-facts` action reports it as `subscription_tier`.
+Its value is `null` until the first scheduled update run, and again after
+the subscription changes or the leader node is switched, until the next
+run.
+
 The timer status is controlled by the
 [subscription]({{site.baseurl}}/modules/subscription) logic, and reflects
 the Redis HASH key `cluster/apply_updates`. This is the list of the HASH
