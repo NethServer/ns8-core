@@ -133,6 +133,46 @@ def _get_http_session():
     }
     return osession
 
+# The update tier of the subscription, as last received from Porthos. It
+# is a file because it is derived data: Porthos sends it again with every
+# managed repodata request of the scheduled updates, so it need not be
+# replicated to other nodes, nor saved by cluster backups.
+SUBSCRIPTION_TIER_FILE = '/var/lib/nethserver/cluster/state/subscription_tier.json'
+
+def _save_subscription_tier(system_id, header_value):
+    """Store the X-Porthos-Tier header value, with the system_id it was
+    received for. Errors are logged, so they never fail an update."""
+    try:
+        tier = int(header_value)
+        tmp_path = SUBSCRIPTION_TIER_FILE + '.tmp'
+        with open(tmp_path, 'w') as ftier:
+            json.dump({
+                "tier": tier,
+                "system_id": system_id,
+                "updated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+            }, ftier)
+        os.replace(tmp_path, SUBSCRIPTION_TIER_FILE)
+    except Exception as ex:
+        print(agent.SD_WARNING + f"Cannot save subscription tier {header_value!r}:", ex, file=sys.stderr)
+
+def get_subscription_tier(rdb):
+    """Return the update tier number of the subscription, or None if it is
+    unknown. A tier received for another system_id is ignored."""
+    system_id = rdb.hget('cluster/subscription', 'system_id')
+    if not system_id:
+        return None
+    try:
+        with open(SUBSCRIPTION_TIER_FILE) as ftier:
+            otier = json.load(ftier)
+    except FileNotFoundError:
+        return None
+    except Exception as ex:
+        print(agent.SD_WARNING + f"Cannot read {SUBSCRIPTION_TIER_FILE}:", ex, file=sys.stderr)
+        return None
+    if otier.get("system_id") != system_id:
+        return None
+    return otier.get("tier")
+
 def _list_repository_modules(rdb, repository_name, repository_url):
     cache_key = f'cluster/repository_cache/{repository_name}'
     hcache = rdb.hgetall(cache_key)
@@ -153,6 +193,8 @@ def _list_repository_modules(rdb, repository_name, repository_url):
                     osession.auth = (hsubscription["system_id"], hashlib.sha256(hsubscription["auth_token"].encode()).hexdigest())
                 view_timeout = 4 if repo_view == 'latest' else 10
                 resp = osession.get(url, params={"view": repo_view}, timeout=view_timeout)
+                if osession.auth and 'X-Porthos-Tier' in resp.headers:
+                    _save_subscription_tier(hsubscription["system_id"], resp.headers['X-Porthos-Tier'])
                 repodata_raw = resp.text
                 updated = resp.headers.get('Last-Modified', "")
         except Exception as ex:
