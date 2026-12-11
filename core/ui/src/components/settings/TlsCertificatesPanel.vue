@@ -273,6 +273,29 @@
                 </cv-data-table-cell>
                 <cv-data-table-cell>
                   <div class="flex items-center gap-2">
+                    <div class="key-label">
+                      <div>{{ row.ui_key }}</div>
+                      <div v-if="row.ui_signature_hash">
+                        {{ row.ui_signature_hash }}
+                      </div>
+                    </div>
+                    <cv-interactive-tooltip
+                      v-if="row.weak_key"
+                      alignment="center"
+                      direction="top"
+                      class="shrink-0"
+                    >
+                      <template #trigger>
+                        <WarningAltFilled16 class="ns-warning" />
+                      </template>
+                      <template #content>
+                        {{ $t("settings_tls_certificates.weak_key_warning") }}
+                      </template>
+                    </cv-interactive-tooltip>
+                  </div>
+                </cv-data-table-cell>
+                <cv-data-table-cell>
+                  <div class="flex items-center gap-2">
                     <span>
                       {{ row.expiration }}
                     </span>
@@ -482,6 +505,7 @@ export default {
         "ui_name",
         "ui_type",
         "ui_issuer",
+        "ui_key",
         "valid_to",
         "status",
         "names",
@@ -587,6 +611,8 @@ export default {
             cert.ui_name.toLowerCase().includes(searchText) ||
             cert.ui_type.toLowerCase().includes(searchText) ||
             cert.ui_issuer.toLowerCase().includes(searchText) ||
+            cert.ui_key.toLowerCase().includes(searchText) ||
+            cert.ui_signature_hash.toLowerCase().includes(searchText) ||
             cert.expiration.toLowerCase().includes(searchText) ||
             cert.status.toLowerCase().includes(searchText) ||
             cert.serial.toLowerCase().includes(searchText) ||
@@ -878,6 +904,11 @@ export default {
         } else {
           certificate.ui_issuer = certificate.issuer;
         }
+
+        // "Key info" column: empty if Traefik does not return the key
+
+        certificate.ui_key = certificate.key || "";
+        certificate.ui_signature_hash = certificate.signature_hash || "";
 
         // "Status" column
 
@@ -1185,5 +1216,9 @@ export default {
 // carbon's .bx--tag forces a default cursor, hiding that the tooltip opens on click
 .clickable-tag ::v-deep .bx--tag {
   cursor: pointer;
+}
+
+.key-label {
+  white-space: nowrap;
 }
 </style>
