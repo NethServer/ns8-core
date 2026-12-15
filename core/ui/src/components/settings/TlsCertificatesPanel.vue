@@ -775,6 +775,7 @@ export default {
     this.$nextTick(() => {
       this.filter.certificateType = "any";
       this.filter.certificateStatus = "any";
+      this.filter.keyInfo = "any";
     });
   },
   beforeDestroy() {
