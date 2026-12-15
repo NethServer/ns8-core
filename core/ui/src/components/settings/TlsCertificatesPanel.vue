@@ -107,6 +107,16 @@
             >
             </NsComboBox>
             <NsComboBox
+              v-model="filter.keyInfo"
+              :label="$t('common.choose')"
+              :title="$t('settings_tls_certificates.ui_key')"
+              :auto-filter="true"
+              :auto-highlight="true"
+              :options="keyInfoOptions"
+              :disabled="loadingCertificates"
+            >
+            </NsComboBox>
+            <NsComboBox
               :value="selectedNodeId"
               @change="$emit('update:selectedNodeId', $event)"
               :label="$t('common.choose')"
@@ -272,26 +282,48 @@
                   </span>
                 </cv-data-table-cell>
                 <cv-data-table-cell>
-                  <div class="flex items-center gap-2">
-                    <div class="key-label">
-                      <div>{{ row.ui_key }}</div>
-                      <div v-if="row.ui_signature_hash">
-                        {{ row.ui_signature_hash }}
-                      </div>
+                  <div class="key-label">
+                    <div class="flex items-center gap-2">
+                      <span>{{ row.ui_key }}</span>
+                      <cv-interactive-tooltip
+                        v-if="row.weak_key"
+                        alignment="center"
+                        direction="top"
+                        class="shrink-0"
+                      >
+                        <template #trigger>
+                          <WarningAltFilled16 class="ns-warning" />
+                        </template>
+                        <template #content>
+                          {{ $t("settings_tls_certificates.weak_key_warning") }}
+                        </template>
+                      </cv-interactive-tooltip>
                     </div>
-                    <cv-interactive-tooltip
-                      v-if="row.weak_key"
-                      alignment="center"
-                      direction="top"
-                      class="shrink-0"
+                    <div
+                      v-if="row.ui_signature_hash"
+                      class="flex items-center gap-2"
                     >
-                      <template #trigger>
-                        <WarningAltFilled16 class="ns-warning" />
-                      </template>
-                      <template #content>
-                        {{ $t("settings_tls_certificates.weak_key_warning") }}
-                      </template>
-                    </cv-interactive-tooltip>
+                      <span class="secondary-text">{{
+                        row.ui_signature_hash
+                      }}</span>
+                      <cv-interactive-tooltip
+                        v-if="row.weak_signature"
+                        alignment="center"
+                        direction="top"
+                        class="shrink-0"
+                      >
+                        <template #trigger>
+                          <WarningAltFilled16 class="ns-warning" />
+                        </template>
+                        <template #content>
+                          {{
+                            $t(
+                              "settings_tls_certificates.weak_signature_warning"
+                            )
+                          }}
+                        </template>
+                      </cv-interactive-tooltip>
+                    </div>
                   </div>
                 </cv-data-table-cell>
                 <cv-data-table-cell>
@@ -521,6 +553,7 @@ export default {
         text: "",
         certificateType: "",
         certificateStatus: "",
+        keyInfo: "",
       },
       typeOptions: [
         {
@@ -569,6 +602,18 @@ export default {
           name: "expired",
           label: this.$t("settings_tls_certificates.expired"),
           value: "expired",
+        },
+      ],
+      keyInfoOptions: [
+        {
+          name: "any",
+          label: this.$t("settings_tls_certificates.any_key"),
+          value: "any",
+        },
+        {
+          name: "weak",
+          label: this.$t("settings_tls_certificates.weak_key_or_signature"),
+          value: "weak",
         },
       ],
       Upload20,
@@ -643,6 +688,13 @@ export default {
           return certificate.status === this.filter.certificateStatus;
         });
       }
+
+      // filter by key info
+      if (this.filter.keyInfo === "weak") {
+        certificates = certificates.filter((certificate) => {
+          return certificate.weak_key || certificate.weak_signature;
+        });
+      }
       return certificates;
     },
     nodesForFilter() {
@@ -698,6 +750,7 @@ export default {
           this.filter.certificateType !== "any") ||
         (this.filter.certificateStatus &&
           this.filter.certificateStatus !== "any") ||
+        (this.filter.keyInfo && this.filter.keyInfo !== "any") ||
         (this.selectedNodeId && this.selectedNodeId !== "any")
       );
     },
@@ -979,6 +1032,7 @@ export default {
       this.filter.text = "";
       this.filter.certificateType = "any";
       this.filter.certificateStatus = "any";
+      this.filter.keyInfo = "any";
     },
     onReloadCertificates() {
       this.clearFilters();
@@ -1213,6 +1267,8 @@ export default {
 </script>
 
 <style scoped lang="scss">
+@import "../../styles/carbon-utils";
+
 // carbon's .bx--tag forces a default cursor, hiding that the tooltip opens on click
 .clickable-tag ::v-deep .bx--tag {
   cursor: pointer;
@@ -1220,5 +1276,9 @@ export default {
 
 .key-label {
   white-space: nowrap;
+}
+
+.secondary-text {
+  color: $text-02;
 }
 </style>
