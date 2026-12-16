@@ -1756,6 +1756,44 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@intlify/core-base@npm:11.5.1":
+  version: 11.5.1
+  resolution: "@intlify/core-base@npm:11.5.1"
+  dependencies:
+    "@intlify/devtools-types": 11.5.1
+    "@intlify/message-compiler": 11.5.1
+    "@intlify/shared": 11.5.1
+  checksum: 1d11d752e4e9ae2bf77b9c50fd8dc00e39b3dc5dc47ea11fee04440681ea4e88d6b7e3cb51ca061fe2ae71741a16d287df2377ce60df6e88e263635be77f9b4c
+  languageName: node
+  linkType: hard
+
+"@intlify/devtools-types@npm:11.5.1":
+  version: 11.5.1
+  resolution: "@intlify/devtools-types@npm:11.5.1"
+  dependencies:
+    "@intlify/core-base": 11.5.1
+    "@intlify/shared": 11.5.1
+  checksum: 740c6a98f293cfd586071ab952a8d6efbd81cc9229b539fedbfab21b4d964e1270cafcd81a227cde3d6b3608d79b31d3d8965cdac440f5a44fbad7626db2b5ea
+  languageName: node
+  linkType: hard
+
+"@intlify/message-compiler@npm:11.5.1":
+  version: 11.5.1
+  resolution: "@intlify/message-compiler@npm:11.5.1"
+  dependencies:
+    "@intlify/shared": 11.5.1
+    source-map-js: ^1.2.2
+  checksum: bb66fbc66040d8b2db43dfa6bee9c0b2dd6e3534fddfacd794562d97bcad74c3d7d502f40ed359fad2ee833e9d88657e1fa60f63e7826163be5499eb6a966b62
+  languageName: node
+  linkType: hard
+
+"@intlify/shared@npm:11.5.1":
+  version: 11.5.1
+  resolution: "@intlify/shared@npm:11.5.1"
+  checksum: 626c7222dea0c590ec33f696cbed15f7010fff6431c900e3efa47ea0014f2801b94d52753374d19eb78fd442cf167d0440c7325c61b29e6855c8e75bacf83657
+  languageName: node
+  linkType: hard
+
 "@jridgewell/gen-mapping@npm:^0.3.12, @jridgewell/gen-mapping@npm:^0.3.5":
   version: 0.3.13
   resolution: "@jridgewell/gen-mapping@npm:0.3.13"
@@ -2653,6 +2691,13 @@ __metadata:
     prettier:
       optional: true
   checksum: 70fee2289a4f54ec1be4d46136ee9b9893e31bf5622cead5be06c3dfb83449c3dbe6f8c03404625ccf302d0628ff9e2ea1debfae609d1bfe1d065d8f57c5dba8
+  languageName: node
+  linkType: hard
+
+"@vue/devtools-api@npm:^6.5.0":
+  version: 6.6.4
+  resolution: "@vue/devtools-api@npm:6.6.4"
+  checksum: beccd79c7c7794ea511e35581fbbe5411d3c5d63b2418bc3771efc66959966df4cbfc391ff5954028e2728eb0f0e37b41722e1c39fde61295f2814a143d2ef0e
   languageName: node
   linkType: hard
 
@@ -9747,7 +9792,7 @@ __metadata:
     vue-date-fns: ^2.0.1
     vue-debounce: ^3.0.0
     vue-gallery: ^2.0.1
-    vue-i18n: ^8.24.4
+    vue-i18n: ^11.0.0
     vue-infinite-loading: ^2.4.5
     vue-loader: ^15.10.0
     vue-native-websocket: ^2.0.14
@@ -12136,6 +12181,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"source-map-js@npm:^1.2.2":
+  version: 1.3.0
+  resolution: "source-map-js@npm:1.3.0"
+  checksum: a11469ba7e1492f257aa97f88409bfc0787cd43e2bdbdfe502de689859cdc39a234174b6dc5528dc140d07dbdd650463151bbd482a1287bd60cfc237087fd038
+  languageName: node
+  linkType: hard
+
 "source-map-resolve@npm:^0.5.0":
   version: 0.5.3
   resolution: "source-map-resolve@npm:0.5.3"
@@ -13367,10 +13419,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"vue-i18n@npm:^8.24.4":
-  version: 8.28.2
-  resolution: "vue-i18n@npm:8.28.2"
-  checksum: e0721cc79b6539afa821edb9ce1028c7a661d7db9232888fe6beda7c4cd731c0f72875202046535ea7283715414625f456ea2da78676cb8097fdca7b6f4630c1
+"vue-i18n@npm:^11.0.0":
+  version: 11.5.1
+  resolution: "vue-i18n@npm:11.5.1"
+  dependencies:
+    "@intlify/core-base": 11.5.1
+    "@intlify/devtools-types": 11.5.1
+    "@intlify/shared": 11.5.1
+    "@vue/devtools-api": ^6.5.0
+  peerDependencies:
+    vue: ^3.0.0
+  checksum: 14fd88c7be274b7fe64a03772ddc25d48768e69d465df8840f988d5c55913f241649dfd18171ae49f89050f7189d6dd2fe8d674d56b86115a46c6eade75b3919
   languageName: node
   linkType: hard
 
