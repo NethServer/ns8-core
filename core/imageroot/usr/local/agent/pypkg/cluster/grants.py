@@ -114,31 +114,21 @@ def refresh_permissions(rdb):
     """Scan the stored authorizations and re-apply permissions to all modules"""
     for kauth_module in rdb.scan_iter('cluster/authorizations/module/*'):
         kmid = kauth_module.removeprefix('cluster/authorizations/module/')
-        authorizations = filter_authorizations(rdb.smembers(kauth_module) or [], f'module/{kmid}')
+        stored = rdb.smembers(kauth_module) or set()
+        authorizations = filter_authorizations(stored, f'module/{kmid}')
+        if set(authorizations) != stored:
+            # Store the filtered values, so the warnings are not repeated at every refresh
+            pipe = rdb.pipeline()
+            pipe.delete(kauth_module)
+            if authorizations:
+                pipe.sadd(kauth_module, *authorizations)
+            pipe.execute()
         mnode_id = rdb.hget('cluster/module_node', kmid)
         add_module_permissions(rdb, kmid, authorizations, mnode_id)
-    revoke_module_owner_roles(rdb)
-
-def revoke_module_owner_roles(rdb):
-    """Remove the owner role granted to modules on agents other than themselves"""
-    for kroles in rdb.scan_iter('roles/module/*'):
-        self_id = kroles.removeprefix('roles/')
-        pipe = rdb.pipeline()
-        for agent_id, role in rdb.hgetall(kroles).items():
-            roles = [xrole.strip() for xrole in role.split(',')]
-            if agent_id == self_id or 'owner' not in roles:
-                continue
-            print(agent.SD_WARNING + f'Revoking role owner on {agent_id} from {self_id}', file=sys.stderr)
-            roles = [xrole for xrole in roles if xrole and xrole != 'owner']
-            if roles:
-                pipe.hset(kroles, agent_id, ','.join(roles))
-            else:
-                pipe.hdel(kroles, agent_id)
-        pipe.execute()
 
 def filter_authorizations(authorizations, requester=None):
     """Return authorizations without malformed entries and without the owner role.
-    The owner role is reserved to users, it is accepted only on "self"."""
+    The owner role is reserved to users."""
     filtered = []
     for authz in authorizations:
         parts = authz.split(':')
@@ -151,7 +141,7 @@ def filter_authorizations(authorizations, requester=None):
             role = role.strip()
             if not role:
                 continue
-            if role == 'owner' and xagent != 'self':
+            if role == 'owner':
                 print(agent.SD_WARNING + f'Ignoring role owner on "{xagent}" requested by {requester}', file=sys.stderr)
                 continue
             roles.append(role)
