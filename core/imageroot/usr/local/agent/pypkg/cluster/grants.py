@@ -116,12 +116,17 @@ def refresh_permissions(rdb):
         kmid = kauth_module.removeprefix('cluster/authorizations/module/')
         stored = rdb.smembers(kauth_module) or set()
         authorizations = filter_authorizations(stored, f'module/{kmid}')
-        if set(authorizations) != stored:
-            # Store the filtered values, so the warnings are not repeated at every refresh
+        # Store the filtered values, so the warnings are not repeated at
+        # every refresh. Change only the members that differ, so a set
+        # replaced meanwhile by update-module is not overwritten.
+        dropped = stored - set(authorizations)
+        added = set(authorizations) - stored
+        if dropped or added:
             pipe = rdb.pipeline()
-            pipe.delete(kauth_module)
-            if authorizations:
-                pipe.sadd(kauth_module, *authorizations)
+            if dropped:
+                pipe.srem(kauth_module, *dropped)
+            if added:
+                pipe.sadd(kauth_module, *added)
             pipe.execute()
         mnode_id = rdb.hget('cluster/module_node', kmid)
         add_module_permissions(rdb, kmid, authorizations, mnode_id)
