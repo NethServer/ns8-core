@@ -6,6 +6,8 @@ github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERo
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/appleboy/gin-jwt/v3 v3.6.0 h1:VjD9TZ+Yo4f1uSZeIUqWGsT6CkBLbo1Kyn4mg86i2w4=
 github.com/appleboy/gin-jwt/v3 v3.6.0/go.mod h1:DqY7WPv7JmwUx1j9RFNfNG17UuACCa+JS97vvsaILTc=
+github.com/appleboy/gin-jwt/v3 v3.6.2 h1:Ng8p9pmVSTiKRpN8n/T2WN4daV18fhi8EpzmG8YEYyM=
+github.com/appleboy/gin-jwt/v3 v3.6.2/go.mod h1:0zFipQQo6J/YnrYORowPxD4I19oKNBrs/hxbIfW/B5I=
 github.com/appleboy/gofight/v2 v2.1.2 h1:VOy3jow4vIK8BRQJoC/I9muxyYlJ2yb9ht2hZoS3rf4=
 github.com/appleboy/gofight/v2 v2.1.2/go.mod h1:frW+U1QZEdDgixycTj4CygQ48yLTUhplt43+Wczp3rw=
 github.com/bsm/ginkgo/v2 v2.12.0 h1:Ny8MWAHyOepLGlLKYmXG4IEkioBysk6GpaRTLC8zwWs=
