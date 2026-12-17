@@ -36,6 +36,7 @@ import (
 	guuid "github.com/google/uuid"
 	"github.com/mpvl/unique"
 	"github.com/nqd/flat"
+	goredis "github.com/redis/go-redis/v9"
 
 	jwt "github.com/appleboy/gin-jwt/v3"
 
@@ -153,6 +154,15 @@ func getTasks(c *gin.Context, queueName string) {
 	// close redis connection
 	redisConnection.Close()
 
+	// callers without access to every task see only the ones they created
+	if !canReadAllTasks(c) {
+		for task, files := range taskMap {
+			if !isTaskCreator(c, files["context"]) {
+				delete(taskMap, task)
+			}
+		}
+	}
+
 	// return tasks
 	c.JSON(http.StatusOK, structs.Map(response.StatusOK{
 		Code:    200,
@@ -161,9 +171,47 @@ func getTasks(c *gin.Context, queueName string) {
 	}))
 }
 
+// checkTaskCreator answers the request and returns false if the caller
+// cannot read the task: without access to every task of the entity, a
+// caller reads only the tasks it created. The agent stores the context,
+// with the creator, as it starts the task: until then the answer is the
+// same 400 of a task without status, so clients keep polling.
+func checkTaskCreator(c *gin.Context, redisConnection *goredis.Client, filePath string) bool {
+	if canReadAllTasks(c) {
+		return true
+	}
+
+	contextC, errRedisContext := redisConnection.Get(ctx, filePath+"/context").Result()
+	if errRedisContext != nil {
+		c.JSON(http.StatusBadRequest, structs.Map(response.StatusBadRequest{
+			Code:    400,
+			Message: "error getting context status from redis",
+			Data:    errRedisContext.Error(),
+		}))
+		return false
+	}
+
+	var contextData any
+	_ = json.Unmarshal([]byte(contextC), &contextData)
+	if !isTaskCreator(c, contextData) {
+		c.JSON(http.StatusForbidden, structs.Map(response.StatusForbidden{
+			Code:    403,
+			Message: "forbidden",
+			Data:    nil,
+		}))
+		return false
+	}
+	return true
+}
+
 func getTaskFile(c *gin.Context, filePath string) {
 	// init redis connection
 	redisConnection := redis.Instance()
+	defer redisConnection.Close()
+
+	if !checkTaskCreator(c, redisConnection, filePath) {
+		return
+	}
 
 	// read redis statuses
 	errorC, errRedisError := redisConnection.Get(ctx, filePath+"/error").Result()
@@ -200,9 +248,6 @@ func getTaskFile(c *gin.Context, filePath string) {
 		return
 	}
 
-	// close redis connection
-	redisConnection.Close()
-
 	// decode the exit_status and handle the error
 	exitCodeInt, errValueExitCode := strconv.Atoi(exitCodeC)
 	if errValueExitCode != nil {
@@ -232,6 +277,11 @@ func getTaskFile(c *gin.Context, filePath string) {
 func getTaskContext(c *gin.Context, filePath string) {
 	// init redis connection
 	redisConnection := redis.Instance()
+	defer redisConnection.Close()
+
+	if !checkTaskCreator(c, redisConnection, filePath) {
+		return
+	}
 
 	// read redis statuses
 	contextC, errRedisContext := redisConnection.Get(ctx, filePath+"/context").Result()
@@ -245,9 +295,6 @@ func getTaskContext(c *gin.Context, filePath string) {
 		}))
 		return
 	}
-
-	// close redis connection
-	redisConnection.Close()
 
 	var contextData any
 	// We expect a JSON-encoded context. If the unmarshal fails, return the context as-is.

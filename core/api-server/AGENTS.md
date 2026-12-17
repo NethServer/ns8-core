@@ -91,7 +91,9 @@ GET  /api/2FA/qr-code                                  # generate QR code
   fresh from Redis on every request via `IdentityHandler`.
 - **Authorization**: Action-based (not role-based) using `filepath.Match`
   wildcard patterns against the user's authorized actions list (from Redis).
-  All GET requests bypass authorization checks.
+  GET requests run no action: `methods.AuthorizeRead` (`methods/access.go`)
+  applies the read access rules documented in `docs/core/api_server.md`,
+  and the task handlers filter tasks by creator.
 - **2FA**: Optional TOTP via `github.com/dgryski/dgoogauth`; enforced at
   login. `/api/2FA` POST/DELETE endpoints are explicitly exempted in the
   authorizer.

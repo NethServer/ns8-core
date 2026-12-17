@@ -89,7 +89,8 @@ func RedisAuthentication(username string, password string) error {
 func RedisAuthorization(username string, c *gin.Context) (models.UserAuthorizations, error) {
 	var userAuthorizationsRedis models.UserAuthorizations
 
-	// bypass auth for GET requests: // TODO
+	// GET requests do not run actions: the Authorizer applies the read
+	// access rules of AuthorizeRead instead
 	if c.Request.Method == "GET" {
 		return userAuthorizationsRedis, nil
 	}

@@ -127,3 +127,63 @@ Login is recorded in the audit log
     ...    headers=${{ {"Authorization": "Bearer " + $ADMIN_TOKEN} }}
     ${text} =    Convert To String    ${response.content}
     Should Contain    ${text}    login-ok
+
+Cluster owner reads the tasks of every agent
+    [Documentation]    No role on module/t1 is needed, e.g. to read why the
+    ...    creation of a module failed
+    ${token} =    Get token of    carol
+    Fake Agent Completes Task    module/t1    failed1    exit_code=1    error=pull failed
+    Task has context    module/t1    failed1    cluster
+    ${response} =    API GET    /module/t1/task/failed1/status    ${token}
+    Should Be Equal    ${response.json()}[data][error]    pull failed
+    ${response} =    API GET    /module/t1/task/failed1/context    ${token}
+    Should Be Equal    ${response.json()}[data][context][user]    cluster
+    ${response} =    API GET    /module/t1/tasks    ${token}
+    Dictionary Should Contain Key    ${response.json()}[data][tasks]    task/module/t1/failed1
+    API GET    /audit    ${token}
+    API GET    /nodes    ${token}
+
+Reader reads only the tasks it created
+    Fake Agent Completes Task    cluster    bobtask1    output="mine"
+    Task has context    cluster    bobtask1    bob
+    Fake Agent Completes Task    cluster    admintask1    output="secret"
+    Task has context    cluster    admintask1    admin
+    ${response} =    API GET    /cluster/task/bobtask1/status    ${BOB_TOKEN}
+    Should Be Equal    ${response.json()}[data][output]    mine
+    API GET    /cluster/task/bobtask1/context    ${BOB_TOKEN}
+    ${response} =    API GET    /cluster/task/admintask1/status    ${BOB_TOKEN}    expected_status=403
+    Response message should be    ${response}    forbidden
+    API GET    /cluster/task/admintask1/context    ${BOB_TOKEN}    expected_status=403
+    ${response} =    API GET    /cluster/tasks    ${BOB_TOKEN}
+    Dictionary Should Contain Key    ${response.json()}[data][tasks]    task/cluster/bobtask1
+    Dictionary Should Not Contain Key    ${response.json()}[data][tasks]    task/cluster/admintask1
+
+Task not started yet answers 400 to callers that cannot read every task
+    [Documentation]    The creator is unknown until the agent stores the
+    ...    context: clients poll again on 400
+    ${response} =    API GET    /cluster/task/queued1/status    ${BOB_TOKEN}    expected_status=400
+    Response message should be    ${response}    error getting context status from redis
+
+Agent reads every task of its own entity and the tasks it created
+    ${token} =    Get token of    module/t1    t1-test-password
+    Fake Agent Completes Task    module/t1    admintask2    output="ok"
+    Task has context    module/t1    admintask2    admin
+    API GET    /module/t1/task/admintask2/status    ${token}
+    API GET    /module/t1/tasks    ${token}
+    Fake Agent Completes Task    node/1    t1task1    output="ok"
+    Task has context    node/1    t1task1    module/t1
+    API GET    /node/1/task/t1task1/status    ${token}
+    Fake Agent Completes Task    node/1    admintask3    output="secret"
+    Task has context    node/1    admintask3    admin
+    API GET    /node/1/task/admintask3/status    ${token}    expected_status=403
+    API GET    /node/1/task/admintask3/context    ${token}    expected_status=403
+
+Audit and agent lists are for cluster owners only
+    FOR    ${path}    IN    /audit    /audit/users    /audit/actions    /nodes    /modules
+        API GET    ${path}    ${BOB_TOKEN}    expected_status=403
+    END
+
+Any account reads its own 2FA status
+    API GET    /2FA    ${BOB_TOKEN}
+    ${token} =    Get token of    module/t1    t1-test-password
+    API GET    /2FA    ${token}

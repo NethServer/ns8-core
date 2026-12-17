@@ -23,7 +23,7 @@ Prepare Redis
     Evaluate    $rdb.execute_command('ACL', 'SETUSER', 'cluster', 'ON', '>' + $CLUSTER_PASS, '~*', '&*', '+@all')
     Evaluate    $rdb.execute_command('ACL', 'SETUSER', 'api-server', 'ON', '>' + $API_SERVER_PASS, '~*', '&*', 'nocommands', '+@read', '+@pubsub', '+lpush', '+@transaction', '+@connection', '+role', '+hset')
     Evaluate    $rdb.execute_command('ACL', 'SETUSER', 'module/t1', 'ON', '>t1-test-password', 'resetkeys', '~module/t1/*', '~task/module/t1/*', 'resetchannels', '&progress/module/t1/*', 'nocommands', '+@read', '+@write', '+@transaction', '+@connection', '+publish', '-@admin')
-    FOR    ${user}    IN    admin    bob    otpuser    netuser
+    FOR    ${user}    IN    admin    bob    carol    otpuser    netuser
         Evaluate    $rdb.execute_command('ACL', 'SETUSER', $user, 'ON', '>' + $ADMIN_PASS, 'resetkeys', 'resetchannels', 'nocommands')
     END
     # roles and allowed actions
@@ -35,6 +35,9 @@ Prepare Redis
     Evaluate    $rdb.sadd('module/t1/roles/reader', 'get-*')
     Evaluate    $rdb.hset('roles/admin', mapping={'cluster': 'owner', 'node/1': 'owner', 'module/t1': 'owner', 'module/t3': 'owner'})
     Evaluate    $rdb.hset('roles/bob', mapping={'cluster': 'reader', 'module/t1': 'reader'})
+    # carol is a cluster owner without roles on the other agents, like an
+    # admin on a module whose creation failed
+    Evaluate    $rdb.hset('roles/carol', mapping={'cluster': 'reader,owner'})
     Evaluate    $rdb.hset('roles/otpuser', mapping={'cluster': 'owner'})
     Evaluate    $rdb.hset('roles/netuser', mapping={'cluster': 'owner'})
     Evaluate    $rdb.hset('user/otpuser', '2fa', $OTP_SECRET)
@@ -122,6 +125,13 @@ API POST
 Response message should be
     [Arguments]    ${response}    ${message}
     Should Be Equal As Strings    ${response.json()}[message]    ${message}
+
+Task has context
+    [Documentation]    Store the task context with its creator, as the agent
+    ...    does when it starts the task
+    [Arguments]    ${agent_id}    ${task_id}    ${user}
+    ${context} =    Evaluate    __import__('json').dumps({"id": $task_id, "action": "test", "user": $user})
+    Evaluate    __import__('redis').Redis(username='cluster', password=$CLUSTER_PASS).set('task/' + $agent_id + '/' + $task_id + '/context', $context)
 
 Task request
     [Arguments]    ${action}    ${data}=${None}
