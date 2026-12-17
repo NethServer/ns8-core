@@ -5,23 +5,16 @@
   ],
   "enabledManagers": [
     "npm",
+    "github-actions",
     "gomod",
-    "regex"
+    "custom.regex"
   ],
   "packageRules": [
     {
-      "description": "Suppress PRs for major and minor updates",
+      "description": "Suppress PRs for major and minor updates of the images and tools of the build and test scripts",
+      "matchManagers": ["custom.regex"],
       "matchDatasources": ["docker", "github-tags"],
       "matchUpdateTypes": ["major", "minor"],
-      "enabled": false
-    },
-    {
-      "description": "Go major updates that change the import path need a manual code migration",
-      "matchManagers": ["gomod"],
-      "matchPackageNames": [
-        "github.com/appleboy/gin-jwt/v2"
-      ],
-      "matchUpdateTypes": ["major"],
       "enabled": false
     }
   ],
@@ -35,6 +28,17 @@
         "https://github\\.com/(?<depName>.+?)/releases/download/(?<currentValue>.+?)/logcli-linux-amd64\\.zip"
       ],
       "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "Keep the Redis and Go images of the test suites aligned with the ones of build-image.sh: same depName, same Renovate PR",
+      "fileMatch": [
+        "(^|/)test-[^/]+\\.sh$"
+      ],
+      "matchStrings": [
+        "docker\\.io/library/(?<depName>redis|golang):(?<currentValue>[-0-9a-zA-Z_.]+)"
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }

@@ -11,10 +11,17 @@ import sys
 
 import agent
 
-TIMER_PREFIX = "backup"
+TIMER_PREFIX = "backup@"
+# Legacy transient units, backup<ID>.timer and backup<ID>.service: stop
+# them too, to clean up the state left by previous core versions.
+LEGACY_PREFIX = "backup[0-9]"
 
 def start_timers(rdb):
-    """Create a transient systemd timer for each backup defined in Redis."""
+    """Create a transient systemd timer for each backup defined in Redis.
+    The timer starts the static backup@<ID>.service template instance:
+    unlike a transient service, a running instance does not prevent the
+    re-creation of its timer. Return the number of failed timers."""
+    errors = 0
     for kbackup in rdb.scan_iter("cluster/backup/*"):
         bid = kbackup.removeprefix("cluster/backup/")
         battrs = rdb.hgetall(kbackup)
@@ -24,23 +31,28 @@ def start_timers(rdb):
         if not schedule or not enabled:
             print(f"Skipping {unit_name} timer creation: schedule is not defined or not enabled", file=sys.stderr)
             continue
+        # Without a command, systemd-run creates only the timer unit,
+        # which activates the existing service with the same name.
         sd_run = subprocess.run(
             [
                 "systemd-run",
-                "--unit", unit_name,
+                "--unit", f"{unit_name}.service",
                 "--on-calendar", schedule,
                 "--description", f"Backup {bid} schedule",
-                "--", "runagent", "-m", "node",
-                "run-backup", f"--backup={bid}",
             ],
         )
         if sd_run.returncode == 0:
             print(f"Started timer {unit_name} with schedule: {schedule}", file=sys.stderr)
+        else:
+            print(agent.SD_ERR + f"Failed to start timer {unit_name} with schedule: {schedule}", file=sys.stderr)
+            errors += 1
+    return errors
 
 def stop_timers(rdb):
-    """Stop all transient backup timers."""
-    subprocess.run(["systemctl", "stop", f"{TIMER_PREFIX}*.timer"])
-    subprocess.run(["systemctl", "reset-failed", f"{TIMER_PREFIX}*.service"])
+    """Stop all transient backup timers. Running backups are not stopped."""
+    for prefix in [TIMER_PREFIX, LEGACY_PREFIX]:
+        subprocess.run(["systemctl", "stop", f"{prefix}*.timer"])
+        subprocess.run(["systemctl", "reset-failed", f"{prefix}*.service"])
 
 def list_timers():
     """List active backup timers and their status."""
@@ -62,7 +74,8 @@ def main():
     rdb = agent.redis_connect()
     if args.command == "start-timers":
         stop_timers(rdb) # cleanup of previous state
-        start_timers(rdb)
+        if start_timers(rdb) > 0:
+            sys.exit(1)
     elif args.command == "stop-timers":
         stop_timers(rdb)
 

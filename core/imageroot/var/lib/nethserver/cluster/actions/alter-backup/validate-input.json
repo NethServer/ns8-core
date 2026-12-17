@@ -9,7 +9,7 @@
             "name": "BB daily",
             "schedule": "daily",
             "schedule_hint": {},
-            "retention": "7d",
+            "retention": 7,
             "instances": [
                 "dokuwiki1",
                 "nextcloud1"

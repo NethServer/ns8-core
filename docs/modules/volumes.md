@@ -184,17 +184,40 @@ ownership, permissions, ACLs, extended attributes (including SELinux
 labels), hard links and sparse files. Both steps check the target has
 enough free space.
 
-During the finalize step the whole user session of the application is
-stopped: all its services, timers and its agent. If the agent is running
-a task, the command refuses to stop it. Retry later, or add `--force` to
-stop the agent anyway: the running task is interrupted and never
-returns a result to its caller.
+During the finalize step the services, timers and agent of the
+application are stopped, like the `transfer-state` action does when an
+application is cloned or moved: its user session keeps running.
+Meanwhile new tasks for the application are refused, because its agent
+is not connected: the UI and `api-cli` report an error. If the agent is
+running a task, the command refuses to
+stop it. Retry later, or add `--force` to stop the agent anyway: the
+running task is interrupted and never returns a result to its caller.
+Containers that do not stop with their services, for example started by
+an action, make the command refuse, too: `--force` stops them. The node
+metrics collectors skip a rootless application while the
+`default.target` of its user session is not active, as during finalize.
 
-If finalize fails, or it is interrupted with Ctrl-C, the original volume
-is restored and the application is started again. When finalize
+The command refuses also if a backup of the application is running, or
+the scripts of an application update: `--force` interrupts them, too. A
+backup that starts while finalize runs is postponed: the node
+retries it every minute, for one hour.
+
+If finalize fails, or it is interrupted with Ctrl-C, by a closed terminal
+(for example, a dropped SSH connection) or by `SIGTERM`, the original
+volume is restored and the application is started again. If the command
+is killed with `SIGKILL`, the application stays stopped: check the volume,
+then start it again with `runagent -m MODULE_ID systemctl --user isolate
+default.target`. When finalize
 completes, the old data is removed in background by a transient Systemd
 unit, `volumectl-trash-*`. Its name is printed by the command, to check
 its progress with `journalctl -u`.
+
+An agent action step can run `move-volume` to show its progress in the
+UI: pass the step's `AGENT_COMFD` file descriptor to the command, for
+example with `exec` in Bash or `pass_fds` in Python. The command then
+sends `set-progress` commands from the data copy, and in finalize also
+for the stop and start of the application, and writes nothing to its
+standard output, which is the output of the step.
 
 Until finalize runs, the original volume is untouched. To cancel a move,
 remove the copied data from the target base path, for example:

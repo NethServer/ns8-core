@@ -9,7 +9,7 @@
             "repository": "6a2a6208-7d4f-5915-9419-e4f1faaa1c76",
             "schedule": "daily",
             "schedule_hint": {},
-            "retention": "7d",
+            "retention": 7,
             "instances": [
                 "dokuwiki1",
                 "nextcloud1"

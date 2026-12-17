@@ -12,7 +12,7 @@
                     "repository": "48ce000a-79b7-5fe6-8558-177fd70c27b4",
                     "schedule": "daily",
                     "schedule_hint": {},
-                    "retention": "7d",
+                    "retention": 7,
                     "instances": [
                         {
                             "module_id": "dokuwiki1",
@@ -31,7 +31,10 @@
                 }
             ],
             "unconfigured_instances": [
-                "nextcloud3"
+                {
+                    "id": "nextcloud3",
+                    "ui_name": ""
+                }
             ]
         }
     ],
