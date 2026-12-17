@@ -195,7 +195,9 @@ def update_module_permissions(rdb, module_id, authorizations, node_id):
     and revoke the permissions granted by the previous authorizations that
     are no longer requested. Permissions granted by other means are kept."""
     kauthz = f'cluster/authorizations/module/{module_id}'
-    old_permissions = _resolve_module_permissions(rdb, module_id, rdb.smembers(kauthz), node_id)
+    # An older core may have stored malformed values: they would crash the split
+    old_authorizations = filter_authorizations(rdb.smembers(kauthz), f'module/{module_id}')
+    old_permissions = _resolve_module_permissions(rdb, module_id, old_authorizations, node_id)
     new_permissions = _resolve_module_permissions(rdb, module_id, authorizations, node_id)
     current_permissions = rdb.hgetall(f'roles/module/{module_id}')
     # A field still holding the role of the old label was granted by it.

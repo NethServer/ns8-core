@@ -23,6 +23,13 @@ Update keeps roles granted outside the label
     Module roles should be    node/1=fwadm    module/${TRAEFIK_ID}=routeadm    module/extra1=reader
     [Teardown]    Execute Command    redis-cli HDEL roles/module/${MODULE_ID} module/extra1
 
+Update ignores a malformed stored authorization
+    Skip If    not $MODULE_ID    Module not installed
+    Execute Command    redis-cli SADD cluster/authorizations/module/${MODULE_ID} a:b:c a: :b
+    Update the module    roles1
+    Module roles should be    node/1=fwadm    module/${TRAEFIK_ID}=routeadm
+    Module authorizations should be    node:fwadm    self:selfadm    traefik@node:routeadm
+
 Update revokes the role removed from the label
     Skip If    not $MODULE_ID    Module not installed
     Update the module    roles2
