@@ -3,7 +3,7 @@ module github.com/NethServer/ns8-core/core/api-server
 go 1.26.10
 
 require (
-	github.com/appleboy/gin-jwt/v3 v3.6.0
+	github.com/appleboy/gin-jwt/v3 v3.6.2
 	github.com/fatih/structs v1.1.0
 	github.com/gin-contrib/cors v1.7.10
 	github.com/gin-contrib/gzip v1.2.9
