@@ -19,6 +19,7 @@
 #
 
 import fnmatch
+import sys
 import agent
 
 def _lookup_grant_on(rdb, agent_pattern):
