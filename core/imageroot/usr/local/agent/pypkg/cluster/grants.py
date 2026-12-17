@@ -159,6 +159,19 @@ def filter_authorizations(authorizations, requester=None):
             filtered.append(xagent + ':' + ','.join(roles))
     return filtered
 
+def add_selfadm(authorizations):
+    """Return authorizations with the selfadm role granted to the module
+    itself. It is merged into an existing self entry, because two entries
+    on the same target overwrite each other."""
+    for i, authz in enumerate(authorizations):
+        xagent, xrole = authz.split(':')
+        if xagent != 'self':
+            continue
+        if 'selfadm' in [role.strip() for role in xrole.split(',')]:
+            return authorizations
+        return authorizations[:i] + [authz + ',selfadm'] + authorizations[i+1:]
+    return authorizations + ['self:selfadm']
+
 def _resolve_module_permissions(rdb, module_id, authorizations, node_id):
     """Parse authorizations and return the {agent_id: role} map to grant
     to module_id. Redis is only read."""

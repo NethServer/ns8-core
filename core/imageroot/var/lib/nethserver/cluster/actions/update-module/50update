@@ -79,8 +79,7 @@ if not cluster.grants.check_authorizations_sanity(authorizations):
 authorizations = cluster.grants.filter_authorizations(authorizations, image_url)
 
 # Every module is authorized for self-administration
-if not 'self:selfadm' in authorizations:
-    authorizations.append('self:selfadm')
+authorizations = cluster.grants.add_selfadm(authorizations)
 
 # Start the module update on each instance
 update_tasks = []

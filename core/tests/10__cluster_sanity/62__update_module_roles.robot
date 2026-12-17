@@ -5,7 +5,7 @@ Suite Setup         Build the dummy images
 Suite Teardown      Cleanup the dummy module
 
 *** Variables ***
-@{DUMMY_TAGS}       roles1    roles2    roles3
+@{DUMMY_TAGS}       roles1    roles2    roles3    roles4
 ${MODULE_ID}        ${EMPTY}
 
 *** Test Cases ***
@@ -42,12 +42,21 @@ Update without label revokes every role
     Module roles should be
     Module authorizations should be    self:selfadm
 
+Update merges selfadm into the self entry of the label
+    Skip If    not $MODULE_ID    Module not installed
+    Execute Command    redis-cli SADD module/${MODULE_ID}/roles/fooadm dummy-action
+    Execute Command    redis-cli SADD module/${MODULE_ID}/roles/selfadm dummy-action
+    Update the module    roles4
+    Module roles should be    module/${MODULE_ID}=fooadm,selfadm
+    Module authorizations should be    self:fooadm,selfadm
+    [Teardown]    Execute Command    redis-cli DEL module/${MODULE_ID}/roles/fooadm module/${MODULE_ID}/roles/selfadm
+
 *** Keywords ***
 Build the dummy images
-    [Documentation]     Build three dummy images, each one with a different
+    [Documentation]     Build four dummy images, each one with a different
     ...                 org.nethserver.authorizations label
     Put Directory    ${CURDIR}/_dummy    dummy    recursive=True
-    ${stdout}    ${rc} =    Execute Command    ( cd dummy ; bash -x build-images.sh roles1 "node:fwadm traefik@node:routeadm" && bash -x build-images.sh roles2 "traefik@node:routeadm" && bash -x build-images.sh roles3 ; ) 2>&1 ; rc=$? ; rm -rf dummy ; exit $rc    return_stdout=True    return_rc=True
+    ${stdout}    ${rc} =    Execute Command    ( cd dummy ; bash -x build-images.sh roles1 "node:fwadm traefik@node:routeadm" && bash -x build-images.sh roles2 "traefik@node:routeadm" && bash -x build-images.sh roles3 && bash -x build-images.sh roles4 "self:fooadm,selfadm" ; ) 2>&1 ; rc=$? ; rm -rf dummy ; exit $rc    return_stdout=True    return_rc=True
     Should Be Equal As Integers    0    ${rc}    ${stdout}
 
 Update the module
