@@ -83,7 +83,8 @@ systemctl disable --now \
   send-backup.timer \
   password-warning.timer \
   refresh-volume-metrics.timer \
-  refresh-module-metrics.timer
+  refresh-module-metrics.timer \
+  refresh-userdomain-metrics.timer
   # end of unit list
 rm -vf /etc/wireguard/wg0.conf
 userdel -r api-server
