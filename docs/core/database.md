@@ -289,6 +289,7 @@ of the node (e.g. `node/1/...`).
 |node/{id}/vpn public_key           |STRING     |Public WireGuard VPN key|
 |node/{id}/vpn destinations         |STRING     |List of IP addresses routed through the VPN|
 |node/{id}/vpn endpoint             |STRING     |Public IP or host name of the VPN endpoint with :port suffix|
+|node/{id}/vpn psk                  |STRING     |If "1", the VPN link between the node and the leader uses the cluster preshared key `private/nodes/vpn_psk`|
 |node/{id}/flags                    |SET        |Flags to mark a node. Supported flags: `nomodules`, the node can't run any module|
 |node/{id}/roles/{role}             |SET        |glob patterns matching the actions that {role} can run. {role} is one of "owner", "reader"...|
 |node/{id}/tcp_ports_sequence       |INTEGER    |Lower boundary for the next TCP_PORTS_RANGE allocation, default: `20000`|
@@ -405,4 +406,5 @@ agent (read + write) and node agents (read-only).
 |key|type|description|
 |---|----|-----------|
 |private/nodes/backup_destination/rclone_conf | HASH | Maps a backup destination ID to its raw rclone configuration, that typically contains secret credentials |
+|private/nodes/vpn_psk | STRING | WireGuard preshared key of the cluster VPN. Nodes keep a copy in `/etc/nethserver/wg0.psk` |
 |private/nodes/restore_uuid | HASH | Maps a destination module UUID to a source module UUID. During module restoration the destination module must read the source module backup repository and this map establish the required trust between them, which is enforced by rclone-gateway.|
