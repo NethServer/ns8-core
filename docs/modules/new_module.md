@@ -108,9 +108,6 @@ The module will be available under your namespace like `https://github.com/myuse
 Published image will contain the name of the branch, or tag, as version like `mymodule:main`, `mymodule:1.0.0`.
 The `latest` version will always point to the latest build from the main branch, like `mymodule:latest`.
 
-Another workflow will also build the API documentation from JSON schema and publish the result inside the `apidoc-mybranch`
-branch where `mybranch` is the current pushed git branch or tag. Default is `apidoc-main`.
-
 You're ready to [install the module](#step-4-try-the-module), unless you want to know more about [how to manually build and publish](#manual-builds)
 your module image.
 

@@ -6,9 +6,6 @@ documentation, CI/CD automation, and the installation procedure.
 * Find more information in the [Developer
   manual](https://nethserver.github.io/ns8-core/)
 
-* Quick link to [API
-  docs](https://github.com/NethServer/ns8-core/tree/apidoc)
-
 * Translate the UI with
   [Weblate](https://hosted.weblate.org/projects/ns8/)
 
