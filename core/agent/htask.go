@@ -30,6 +30,7 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -408,7 +409,10 @@ func readTasks(queueRdb *redis.Client, rdb *redis.Client, brpopCtx context.Conte
 			// Avoid error log repetitions: print the error only if it is
 			// different from the value in the last error buffer
 			if lastPopErr == nil || popErr.Error() != lastPopErr.Error() {
-				log.Print(SD_ERR+"Task queue pop error: ", popErr)
+				// READONLY is expected on worker nodes: Redis is a replica
+				if !redis.IsReadOnlyError(popErr) || !isWorkerClusterAgent(rdb) {
+					log.Print(SD_ERR+"Task queue pop error: ", popErr)
+				}
 				lastPopErr = popErr // set the last error buffer
 			}
 			time.Sleep(pollingDuration)
@@ -509,4 +513,10 @@ func recursiveObscureSensitiveKeys(data any) {
 			recursiveObscureSensitiveKeys(item)
 		}
 	}
+}
+
+// isWorkerClusterAgent tells if this is the cluster agent of a worker node
+func isWorkerClusterAgent(rdb *redis.Client) bool {
+	leaderId, err := rdb.HGet(ctx, "cluster/environment", "NODE_ID").Result()
+	return agentPrefix == "cluster" && err == nil && !slices.Contains(readStateFile(), "NODE_ID="+leaderId)
 }
