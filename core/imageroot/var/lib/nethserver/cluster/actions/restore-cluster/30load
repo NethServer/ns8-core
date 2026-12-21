@@ -86,6 +86,7 @@ for r in dump['cluster']['backup_repository'].keys():
         "provider": odest['provider'],
         "url": odest['url'],
         "name": odest['name'],
+        "basepath": odest.get('basepath', ''),
     })
     # Secrets are stored under a private namespace:
     rdb.hset('private/agents/backup_destination/restic_password', r, restic_password)
