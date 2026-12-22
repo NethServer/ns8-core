@@ -65,6 +65,11 @@
                 "my.example.com:55820",
                 "1.2.3.4:55820"
             ]
+        },
+        "vpn_preshared_key": {
+            "title": "VPN preshared key",
+            "description": "WireGuard preshared key of the cluster VPN. Returned only if the input has `vpn_psk` set to true",
+            "type": "string"
         }
     }
 }
