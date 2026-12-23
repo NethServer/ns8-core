@@ -81,10 +81,13 @@ if [[ "${PLATFORM_ID}" == "platform:el9" ]]; then
     dnf install -y wireguard-tools podman curl jq openssl firewalld pciutils python3.11 fio
     systemctl enable --now firewalld
 elif [[ "${ID}" == "debian" && "${VERSION_ID}" == "13" ]]; then
-    apt-get update
-    apt-get -y install gnupg2
-    apt-get update
-    apt-get -y install python3-venv podman wireguard uuid-runtime curl jq openssl psmisc firewalld pciutils wget gettext-base fio
+    # Another process may be running APT, especially at first boot. The lock
+    # timeout does not apply to "apt-get update": try it a second time.
+    apt-get update || { sleep 10; apt-get update; }
+    # The Debian cloud-init package conflicts with firewalld: APT implicitly
+    # removes cloud-init here, until Debian solves the conflict. See
+    # https://bugs.debian.org/1025618 and https://bugs.debian.org/1157622
+    apt-get -o DPkg::Lock::Timeout=300 -y install gnupg2 python3-venv podman wireguard uuid-runtime curl jq openssl psmisc firewalld pciutils wget gettext-base fio
 else
     echo "System not supported"
     exit 1
