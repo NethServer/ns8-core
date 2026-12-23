@@ -107,6 +107,16 @@
             >
             </NsComboBox>
             <NsComboBox
+              v-model="filter.keyInfo"
+              :label="$t('common.choose')"
+              :title="$t('settings_tls_certificates.ui_key')"
+              :auto-filter="true"
+              :auto-highlight="true"
+              :options="keyInfoOptions"
+              :disabled="loadingCertificates"
+            >
+            </NsComboBox>
+            <NsComboBox
               :value="selectedNodeId"
               @change="$emit('update:selectedNodeId', $event)"
               :label="$t('common.choose')"
@@ -270,6 +280,51 @@
                   <span v-else>
                     {{ row.issuer }}
                   </span>
+                </cv-data-table-cell>
+                <cv-data-table-cell>
+                  <div class="key-label">
+                    <div class="flex items-center gap-2">
+                      <span>{{ row.ui_key }}</span>
+                      <cv-interactive-tooltip
+                        v-if="row.weak_key"
+                        alignment="center"
+                        direction="top"
+                        class="shrink-0"
+                      >
+                        <template #trigger>
+                          <WarningAltFilled16 class="ns-warning" />
+                        </template>
+                        <template #content>
+                          {{ $t("settings_tls_certificates.weak_key_warning") }}
+                        </template>
+                      </cv-interactive-tooltip>
+                    </div>
+                    <div
+                      v-if="row.ui_signature_hash"
+                      class="flex items-center gap-2"
+                    >
+                      <span class="secondary-text">{{
+                        row.ui_signature_hash
+                      }}</span>
+                      <cv-interactive-tooltip
+                        v-if="row.weak_signature"
+                        alignment="center"
+                        direction="top"
+                        class="shrink-0"
+                      >
+                        <template #trigger>
+                          <WarningAltFilled16 class="ns-warning" />
+                        </template>
+                        <template #content>
+                          {{
+                            $t(
+                              "settings_tls_certificates.weak_signature_warning"
+                            )
+                          }}
+                        </template>
+                      </cv-interactive-tooltip>
+                    </div>
+                  </div>
                 </cv-data-table-cell>
                 <cv-data-table-cell>
                   <div class="flex items-center gap-2">
@@ -482,6 +537,7 @@ export default {
         "ui_name",
         "ui_type",
         "ui_issuer",
+        "ui_key",
         "valid_to",
         "status",
         "names",
@@ -497,6 +553,7 @@ export default {
         text: "",
         certificateType: "",
         certificateStatus: "",
+        keyInfo: "",
       },
       typeOptions: [
         {
@@ -547,6 +604,18 @@ export default {
           value: "expired",
         },
       ],
+      keyInfoOptions: [
+        {
+          name: "any",
+          label: this.$t("settings_tls_certificates.any_key"),
+          value: "any",
+        },
+        {
+          name: "weak",
+          label: this.$t("settings_tls_certificates.weak_key_or_signature"),
+          value: "weak",
+        },
+      ],
       Upload20,
       loading: {
         listCertificatesNum: 0,
@@ -587,6 +656,8 @@ export default {
             cert.ui_name.toLowerCase().includes(searchText) ||
             cert.ui_type.toLowerCase().includes(searchText) ||
             cert.ui_issuer.toLowerCase().includes(searchText) ||
+            cert.ui_key.toLowerCase().includes(searchText) ||
+            cert.ui_signature_hash.toLowerCase().includes(searchText) ||
             cert.expiration.toLowerCase().includes(searchText) ||
             cert.status.toLowerCase().includes(searchText) ||
             cert.serial.toLowerCase().includes(searchText) ||
@@ -615,6 +686,13 @@ export default {
       ) {
         certificates = certificates.filter((certificate) => {
           return certificate.status === this.filter.certificateStatus;
+        });
+      }
+
+      // filter by key info
+      if (this.filter.keyInfo === "weak") {
+        certificates = certificates.filter((certificate) => {
+          return certificate.weak_key || certificate.weak_signature;
         });
       }
       return certificates;
@@ -672,6 +750,7 @@ export default {
           this.filter.certificateType !== "any") ||
         (this.filter.certificateStatus &&
           this.filter.certificateStatus !== "any") ||
+        (this.filter.keyInfo && this.filter.keyInfo !== "any") ||
         (this.selectedNodeId && this.selectedNodeId !== "any")
       );
     },
@@ -696,6 +775,7 @@ export default {
     this.$nextTick(() => {
       this.filter.certificateType = "any";
       this.filter.certificateStatus = "any";
+      this.filter.keyInfo = "any";
     });
   },
   beforeDestroy() {
@@ -879,6 +959,11 @@ export default {
           certificate.ui_issuer = certificate.issuer;
         }
 
+        // "Key info" column: empty if Traefik does not return the key
+
+        certificate.ui_key = certificate.key || "";
+        certificate.ui_signature_hash = certificate.signature_hash || "";
+
         // "Status" column
 
         certificate.status = certificate.validity;
@@ -948,6 +1033,7 @@ export default {
       this.filter.text = "";
       this.filter.certificateType = "any";
       this.filter.certificateStatus = "any";
+      this.filter.keyInfo = "any";
     },
     onReloadCertificates() {
       this.clearFilters();
@@ -1182,8 +1268,18 @@ export default {
 </script>
 
 <style scoped lang="scss">
+@import "../../styles/carbon-utils";
+
 // carbon's .bx--tag forces a default cursor, hiding that the tooltip opens on click
 .clickable-tag ::v-deep .bx--tag {
   cursor: pointer;
+}
+
+.key-label {
+  white-space: nowrap;
+}
+
+.secondary-text {
+  color: $text-02;
 }
 </style>
