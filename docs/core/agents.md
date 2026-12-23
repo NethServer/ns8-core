@@ -235,7 +235,7 @@ the module instance creation. If this is undesirable, override the builtin
 step.
 
 For instance add the following command in a Bash step of
-`configure-module`:
+`create-module`:
 
 ```sh
 redis-exec SADD "${AGENT_ID}/roles/selfadm" "get-configuration"
