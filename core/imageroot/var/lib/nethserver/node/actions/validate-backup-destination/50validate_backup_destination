@@ -12,12 +12,28 @@ import json
 import cluster.backup
 import subprocess
 
+# rclone messages that mean the destination was never reached
+NETWORK_ERRORS = (
+    'dial tcp',
+    'no such host',
+    'i/o timeout',
+    'connection refused',
+    'network is unreachable',
+    'no route to host',
+    'TLS handshake timeout',
+)
+
+def is_network_error(stderr):
+    return any(marker in (stderr or "") for marker in NETWORK_ERRORS)
+
 def main():
     request = json.load(sys.stdin)
     try:
         run_validation(request)
     except subprocess.CalledProcessError as ex:
-        if 'lsd' in ex.cmd:
+        if is_network_error(ex.stderr):
+            reason = "backup_repository_not_accessible"
+        elif 'lsd' in ex.cmd:
             reason = "no_read_permission"
         elif 'rcat' in ex.cmd:
             reason = "no_write_permission"
@@ -35,7 +51,7 @@ def main():
 def run_validation(request):
     rclone_args = [
         '--timeout=5s',
-        '--contimeout=5s',
+        '--contimeout=10s',
         '--retries=1',
         '--low-level-retries=1',
         '--retries-sleep=100ms',
