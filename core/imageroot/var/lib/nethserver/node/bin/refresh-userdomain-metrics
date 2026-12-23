@@ -1,0 +1,161 @@
+#!/usr/local/agent/pyenv/bin/python3
+
+#
+# Copyright (C) 2026 Nethesis S.r.l.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+"""Publish user domain provider health through node_exporter.
+
+Bind to every provider of the internal or the external user domains, as the
+apps of this node do, and write the result to node_exporter's textfile
+directory as userdomain-<location>.prom.
+"""
+
+import agent
+import argparse
+import concurrent.futures
+import fcntl
+import os
+import sys
+import time
+import traceback
+
+import cluster.userdomains
+
+DEFAULT_OUTPUT_DIR = "./node_exporter"
+OUTPUT_PREFIX = "userdomain-"
+MAX_WORKERS = 64
+# Below TimeoutStartSec=50s of the service: the file must be written before systemd kills us
+DEADLINE = 40
+
+
+def log(message, level=agent.SD_WARNING):
+    print(level + message, file=sys.stderr)
+
+
+def escape(value):
+    """Escape a label value."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def read_domains(location):
+    rdb = agent.redis_connect(use_replica=True)
+    if location == "internal":
+        return cluster.userdomains.get_internal_domains(rdb)
+    return cluster.userdomains.get_external_domains(rdb)
+
+
+def probe(domain, provider):
+    """Return 1 if the bind to the provider works, else 0."""
+    ok, error = cluster.userdomains.probe_provider_bind(
+        domain, provider["host"], provider["port"]
+    )
+    if not ok:
+        # The error text comes from ldap3 and has no credentials
+        log("domain %s provider %s:%s: %s" % (
+            domain["name"], provider["host"], provider["port"], error))
+    return 1 if ok else 0
+
+
+def render(location, domains, probe=probe, now=time.time, deadline=DEADLINE):
+    jobs = []
+    # One thread per provider, so a healthy one never waits behind dead ones
+    total = sum(len(d["providers"]) for d in domains.values())
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(total, MAX_WORKERS)))
+    for name in sorted(domains):
+        domain = domains[name]
+        for provider in domain["providers"]:
+            # An internal provider without a service is not configured yet
+            if provider["host"] is None:
+                continue
+            jobs.append((domain, provider, pool.submit(probe, domain, provider)))
+    concurrent.futures.wait([j for _, _, j in jobs], timeout=deadline)
+    # Do not wait for slow probes: they count as down
+    pool.shutdown(wait=False, cancel_futures=True)
+    lines = [
+        "# HELP ns8_user_domain_provider_up Bind to a user domain provider works.",
+        "# TYPE ns8_user_domain_provider_up gauge",
+    ]
+    for domain, provider, job in jobs:
+        if not job.done() or job.cancelled():
+            log("domain %s provider %s:%s: no answer before the deadline" % (
+                domain["name"], provider["host"], provider["port"]))
+            value = 0
+            job.cancel()
+        else:
+            try:
+                value = job.result()
+            except Exception as ex:
+                log("domain %s provider %s:%s: %s" % (
+                    domain["name"], provider["host"], provider["port"], ex))
+                value = 0
+        lines.append(
+            'ns8_user_domain_provider_up{domain="%s",location="%s",provider="%s",host="%s",port="%s"} %d'
+            % (escape(domain["name"]), location, escape(provider["id"]),
+               escape(provider["host"]), provider["port"], value)
+        )
+    lines += [
+        "# HELP ns8_user_domain_probe_timestamp_seconds Time of the last probe run.",
+        "# TYPE ns8_user_domain_probe_timestamp_seconds gauge",
+        'ns8_user_domain_probe_timestamp_seconds{location="%s"} %d' % (location, now()),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def run_location(location, output_dir):
+    try:
+        domains = read_domains(location)
+    except Exception as ex:
+        # Keep the last file: a stale timestamp raises the stale alert
+        print(agent.SD_ERR + "cannot read %s domains: %s" % (location, ex), file=sys.stderr)
+        return 1
+    content = render(location, domains)
+    path = os.path.join(output_dir, "%s%s.prom" % (OUTPUT_PREFIX, location))
+    with agent.safe_open(path, "w", encoding="utf-8") as fp:
+        fp.write(content)
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Publish user domain provider health through node_exporter"
+    )
+    parser.add_argument("location", nargs="?", choices=["internal", "external"],
+                        help="Probe only this location, default both")
+    parser.add_argument(
+        "-o", "--output-dir", default=DEFAULT_OUTPUT_DIR, help="Output directory"
+    )
+    arguments = parser.parse_args()
+    locations = [arguments.location] if arguments.location else ["internal", "external"]
+    os.makedirs(arguments.output_dir, exist_ok=True)
+    # A run started by hand can overlap the timer: the second one exits.
+    # Own lock file, refresh-module-metrics locks the output directory itself.
+    lock_fd = os.open(
+        os.path.join(arguments.output_dir, ".userdomain.lock"),
+        os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644,
+    )
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(agent.SD_ERR + "another run is in progress", file=sys.stderr)
+            return 1
+        # Locations run in parallel, so each one has the full deadline
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(locations)) as pool:
+            results = list(pool.map(lambda loc: run_location(loc, arguments.output_dir), locations))
+    finally:
+        os.close(lock_fd)
+    return 1 if any(results) else 0
+
+
+if __name__ == "__main__":
+    status = 1
+    try:
+        status = main()
+    except BaseException:
+        traceback.print_exc()
+    finally:
+        sys.stderr.flush()
+        # Probes past the deadline may still run: do not wait for their threads
+        os._exit(status)
