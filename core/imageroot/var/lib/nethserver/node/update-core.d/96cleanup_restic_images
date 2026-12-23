@@ -5,17 +5,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
-# This script is used to clean up all restic images on the system.
+# Remove the Restic images from the image storage of rootless modules:
+# they run Restic from the image store shared by all agents (see
+# 90update_restic_store). Old images just waste disk space.
+#
+# Skip the node agent and rootfull modules: the rootfull image storage is
+# the source of the shared store, and old images there are removed by
+# 95cleanup_images.
+#
+# Due to different podman versions, we cannot filter restic by tags, so we
+# remove all restic images.
 
-# The last restic image is still used by the node agent and cannot be removed, we discard the warning
-# when trying to remove it. This image is still not used by the backup and not downloaded by the agent.
-# Due to different podman versions, we cannot filter restic by tags, so we remove all restic images
+source /etc/nethserver/core.env
 
-for module in $(runagent -l | grep -v cluster); do
+for module in $(runagent -l); do
+    if [[ "${module}" == cluster || "${module}" == node || -d "/var/lib/nethserver/${module}" ]]; then
+        continue
+    fi
     runagent -m "${module}" bash -c '
         podman images -n \
-            --filter=reference=ghcr.io/nethserver/restic \
+            --filter=reference="$1" \
             --format="{{.Id}}" | \
         xargs -r -- podman rmi -i 2>/dev/null || :
-    '
+    ' _ "${RESTIC_IMAGE%:*}"
 done

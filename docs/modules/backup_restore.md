@@ -15,6 +15,21 @@ parent: Modules
 The module backup engine is [Restic](https://restic.net/) which runs
 inside a container (see `RESTIC_IMAGE` in `/etc/nethserver/core.env`).
 
+The node copies the Restic image from its rootfull image storage to a
+read-only image store under `/var/lib/nethserver/node/restic-store/`,
+during core installation and update. The Restic container of rootless
+modules runs from it, while rootfull agents find the image in the
+rootfull storage. A backup does not need to pull the image from a remote
+registry and works also without Internet access.
+
+The Restic container root filesystem is read-only. Additional Podman
+arguments of `agent.run_restic()` and `agent.prepare_restic_command()`
+should mount files and volumes under `/srv`, the working directory.
+`/srv` and `/tmp`, where Restic writes its temporary files, are
+anonymous volumes removed with the container: files written there
+outside a mount are lost, and writing outside `/srv`, `/tmp` and any
+mount fails. Do not mount anything on `/srv` or `/tmp` themselves.
+
 A module backup is saved under a reserved Restic repository inside one or
 more *backup destinations*. A module has no direct access to destinations
 and their secret configuration: it must access them through the local node
@@ -52,6 +67,34 @@ The `state/environment` file is not extracted. The backed up environment
 is passed to `restore-module` as the `environment` attribute of the action
 input. Restore steps that need old values must read them from
 `request['environment']` and set them with `agent.set_env()`.
+
+## Module version and migrations
+
+The `cluster/restore-module` action reads `IMAGE_URL` from the
+`state/environment` file of the backup, and installs a new module
+instance from that image. Then it runs the `restore-module` action of the
+new instance. As a result, the restore steps always run with the same
+module version that made the backup, and never receive data or settings
+from an older version.
+
+Do not add data or settings migrations to the `restore-module` action.
+Put them in the `update-module.d` scripts (see
+[Updates]({{site.baseurl}}/modules/updates)): they run when the restored
+instance is updated, as for any other instance. For the same reason,
+the restore steps of a release need to handle only the environment
+variables and data format of that same release: a backup made by an
+older release is restored by its own older image.
+
+Exceptions:
+
+- Traefik is restored into the instance already running on the node,
+  whatever its version, without installing a new one. Its restore steps
+  must accept the state of older versions, and merge it with the current
+  configuration.
+- The image is pulled by its tag. If the tag is not immutable, like a
+  development branch tag or `latest`, the restored image can be a newer
+  build than the one that made the backup. Released version tags do not
+  change.
 
 ## Include and exclude files
 

@@ -1,0 +1,9 @@
+#!/bin/bash
+
+#
+# Copyright (C) 2026 Nethesis S.r.l.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+
+# Copy the new Restic image into the image store shared by all agents
+exec /var/lib/nethserver/node/bin/update-restic-store

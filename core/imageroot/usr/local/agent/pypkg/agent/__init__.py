@@ -30,6 +30,7 @@ import ipaddress
 import csv
 import traceback
 import shlex
+import functools
 import warnings
 import agent.tasks
 import socket
@@ -212,6 +213,16 @@ def run_helper(*args, log_command=True, **kwargs):
 
     return subprocess.CompletedProcess(args, proc.returncode)
 
+@functools.cache
+def _get_podman_graph_driver():
+    """Return the storage driver name of the agent's Podman instance, or
+    an empty string if Podman cannot tell it. The driver is fixed when
+    the storage is created and recorded in the Podman database, which
+    wins over storage.conf: only Podman knows it for sure."""
+    proc = subprocess.run(['podman', 'info', '--format', '{{.Store.GraphDriverName}}'],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 else ''
+
 def prepare_restic_command(rdb, repository, repo_path, podman_args, restic_args):
     """Return a full podman command line with arguments to run Restic in a
     temporary container, and a dictionary of expected environment
@@ -257,16 +268,39 @@ def prepare_restic_command(rdb, repository, repo_path, podman_args, restic_args)
 
     # Build the Podman command line to run Restic
     container_name = "restic-" + os.environ.get('MODULE_ID', os.environ["AGENT_ID"].replace("/", "")) + "-" + str(os.getpid())
-    podman_cmd = ['podman', 'run',
+    podman_cmd = ['podman']
+    # Rootless agents use the image store created by the node from its
+    # rootfull image storage, if available, so the image is not pulled
+    # from the registry. Rootfull agents find the image in the rootfull
+    # storage: they must not pass --storage-opt, as it replaces the
+    # storage options configured for the node. The store path must match
+    # the one of node/bin/update-restic-store.
+    # The store requires the overlay storage driver: rootless agents
+    # with another driver (e.g. vfs, the default of Podman 4 on Debian
+    # 12) pull the image from the registry, as before the store existed.
+    restic_store = '/var/lib/nethserver/node/restic-store/' + ''.join(
+        c if (c.isascii() and c.isalnum()) or c in '._-' else '_'
+        for c in core_env["RESTIC_IMAGE"])
+    if (os.geteuid() != 0
+        and os.path.isfile(restic_store + '/image-id')
+        and _get_podman_graph_driver() == 'overlay'):
+        podman_cmd.append(f'--storage-opt=overlay.additionalimagestore={restic_store}')
+    podman_cmd.extend(['run',
         '--interactive', '--rm', '--replace', f'--name={container_name}',
         '--privileged', '--network=host',
         '--env=RESTIC_*',
         '--volume=restic-cache:/var/cache/restic',
         '--log-driver=none',
+        # The image store files are not owned by the user namespace of
+        # rootless modules: nothing can be created in the image root
+        # filesystem. Restic needs only mount points, created in /srv, and
+        # temporary files, written in /tmp. Both are anonymous volumes,
+        # removed by --rm.
+        '--read-only', '--volume=/srv', '--volume=/tmp',
         *podman_args,
         core_env["RESTIC_IMAGE"],
         *restic_args,
-    ]
+    ])
 
     return (podman_cmd, restic_env)
 
@@ -339,10 +373,11 @@ def get_state_volume_args():
         # Mount Podman volumes by finding their names in the include file:
         with open(install_dir + '/etc/state-include.conf', 'r') as incfile:
             for iline in incfile:
-                if iline.startswith('volumes/'):
-                    sstart = len('volumes/')
-                    send = iline.find('/', sstart)
-                    svolume = iline[sstart:send]
+                # The last line might not end with a line terminator
+                ipath = iline.rstrip('\n')
+                if ipath.startswith('volumes/'):
+                    # The volume name is the first path component after "volumes/"
+                    svolume = ipath.removeprefix('volumes/').split('/', 1)[0]
                     if not svolume:
                         continue
                     elif module_is_rootfull:

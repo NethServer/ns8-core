@@ -25,6 +25,21 @@ API flow:
 - extract the JWT token from the login API response
 - use the token to execute all next API calls
 
+POST requests run actions: the caller needs a role that grants the action
+on the target agent. GET requests read data, under these rules:
+
+| Caller | Can read |
+|---|---|
+| The `cluster` agent and users with the `owner` role on the cluster | everything: tasks of any agent, audit, node and module lists |
+| A node or module agent, e.g. `module/traefik1` | every task of its own agent, and the tasks it created on other agents |
+| Any other account, e.g. a user with the `reader` role | only the tasks it created |
+
+The creator of a task is the `user` field of its context, which the API
+server sets from the JWT. Lists of tasks show only the tasks the caller
+can read; other tasks answer 403. Any account reads its own 2FA status.
+The same rule of cluster owners applies to the `logs-start` WebSocket
+action.
+
 Authentication:
 ```bash
 curl -X 'POST' \

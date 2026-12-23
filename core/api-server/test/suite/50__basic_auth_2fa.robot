@@ -8,21 +8,33 @@ HTTP Basic with valid credentials and allowed action
     ...    auth=${{ ("bob", $ADMIN_PASS) }}    expected_status=200
     Should Be Equal    ${response.headers}[X-Auth-User]    bob
     Should Be Equal As Strings    ${response.json()}[message]    basic auth ok
+    ${claims} =    Decode Token Claims    ${response.headers}[X-Auth-Token]
+    Should Be Equal    ${claims}[sub]    bob
+    Should Be Equal    ${claims}[aud]    module/t1
+    Should Be Equal    ${claims}[iss]    ns8-api-server
+    Should Be Equal As Integers    ${{ $claims["exp"] - $claims["iat"] }}    60
 
 HTTP Basic with an action that is not allowed
     ${response} =    GET On Session    api    /module/t1/http-basic/configure-module
     ...    auth=${{ ("bob", $ADMIN_PASS) }}    expected_status=403
     Response message should be    ${response}    basic auth failed. action not allowed
+    Dictionary Should Not Contain Key    ${response.headers}    X-Auth-Token
 
 HTTP Basic with a wrong password
     ${response} =    GET On Session    api    /module/t1/http-basic/get-configuration
     ...    auth=${{ ("bob", "wrong") }}    expected_status=401
     Should Be Equal    ${response.headers}[WWW-Authenticate]    Basic realm="restricted", charset="UTF-8"
+    Dictionary Should Not Contain Key    ${response.headers}    X-Auth-Token
 
 HTTP Basic on a module without roles
     ${response} =    GET On Session    api    /module/t2/http-basic/get-configuration
     ...    auth=${{ ("bob", $ADMIN_PASS) }}    expected_status=403
     Response message should be    ${response}    basic auth failed. module not found
+    Dictionary Should Not Contain Key    ${response.headers}    X-Auth-Token
+
+Module token public key without login
+    ${response} =    GET On Session    api    /module-token-pubkey    expected_status=200
+    Should Start With    ${response.text}    -----BEGIN PUBLIC KEY-----
 
 2FA status and QR code
     ${token} =    Get token of    admin

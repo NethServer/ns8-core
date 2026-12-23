@@ -19,6 +19,7 @@
 #
 
 import fnmatch
+import sys
 import agent
 
 def _lookup_grant_on(rdb, agent_pattern):
@@ -80,6 +81,19 @@ def revoke(rdb, action_clause, on_clause, to_clause):
     """
     return _change_role_definition(rdb, True, action_clause, on_clause, to_clause)
 
+def _lookup_role_targets(rdb, on_clause, role):
+    """Return the agent IDs matching ON_CLAUSE that define at least one
+    of the comma-separated role names of ROLE"""
+    targets = set()
+    for xrole in role.split(","):
+        # Make sure there is no white space around the role name:
+        xrole = xrole.strip()
+        if not xrole:
+            continue
+        for key in rdb.scan_iter(f'{on_clause}/roles/{xrole}'):
+            targets.add(key.removesuffix(f'/roles/{xrole}'))
+    return targets
+
 def alter_user(rdb, user, revoke, role, on_clause):
     """
     Grant/Revoke the ROLE ON some module to USER
@@ -91,15 +105,7 @@ def alter_user(rdb, user, revoke, role, on_clause):
     name must be already defined in the matching module(s).
     """
 
-    targets = set()
-    for xrole in role.split(","):
-        # Make sure there is no white space around the role name:
-        xrole = xrole.strip()
-        if not xrole:
-            continue
-        for key in rdb.scan_iter(f'{on_clause}/roles/{xrole}'):
-            agent_id = key.removesuffix(f'/roles/{xrole}')
-            targets.add(agent_id)
+    targets = _lookup_role_targets(rdb, on_clause, role)
 
     pipe = rdb.pipeline()
     for agent_id in targets:
@@ -113,12 +119,63 @@ def refresh_permissions(rdb):
     """Scan the stored authorizations and re-apply permissions to all modules"""
     for kauth_module in rdb.scan_iter('cluster/authorizations/module/*'):
         kmid = kauth_module.removeprefix('cluster/authorizations/module/')
-        authorizations = rdb.smembers(kauth_module) or []
+        stored = rdb.smembers(kauth_module) or set()
+        authorizations = filter_authorizations(stored, f'module/{kmid}')
+        # Store the filtered values, so the warnings are not repeated at
+        # every refresh. Change only the members that differ, so a set
+        # replaced meanwhile by update-module is not overwritten.
+        dropped = stored - set(authorizations)
+        added = set(authorizations) - stored
+        if dropped or added:
+            pipe = rdb.pipeline()
+            if dropped:
+                pipe.srem(kauth_module, *dropped)
+            if added:
+                pipe.sadd(kauth_module, *added)
+            pipe.execute()
         mnode_id = rdb.hget('cluster/module_node', kmid)
         add_module_permissions(rdb, kmid, authorizations, mnode_id)
 
-def add_module_permissions(rdb, module_id, authorizations, node_id):
-    """Parse authorizations and grant permissions to module_id"""
+def filter_authorizations(authorizations, requester=None):
+    """Return authorizations without malformed entries and without the owner role.
+    The owner role is reserved to users."""
+    filtered = []
+    for authz in authorizations:
+        parts = authz.split(':')
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            print(agent.SD_WARNING + f'Ignoring malformed authorization "{authz}" requested by {requester}', file=sys.stderr)
+            continue
+        xagent, xrole = parts
+        roles = []
+        for role in xrole.split(','):
+            role = role.strip()
+            if not role:
+                continue
+            if role == 'owner':
+                print(agent.SD_WARNING + f'Ignoring role owner on "{xagent}" requested by {requester}', file=sys.stderr)
+                continue
+            roles.append(role)
+        if roles:
+            filtered.append(xagent + ':' + ','.join(roles))
+    return filtered
+
+def add_selfadm(authorizations):
+    """Return authorizations with the selfadm role granted to the module
+    itself. It is merged into an existing self entry, because two entries
+    on the same target overwrite each other."""
+    for i, authz in enumerate(authorizations):
+        xagent, xrole = authz.split(':')
+        if xagent != 'self':
+            continue
+        if 'selfadm' in [role.strip() for role in xrole.split(',')]:
+            return authorizations
+        return authorizations[:i] + [authz + ',selfadm'] + authorizations[i+1:]
+    return authorizations + ['self:selfadm']
+
+def _resolve_module_permissions(rdb, module_id, authorizations, node_id):
+    """Parse authorizations and return the {agent_id: role} map to grant
+    to module_id. Redis is only read."""
+    permissions = {}
     for authz in authorizations:
         # authz examples: "traefik@node:routeadm", "node:fwadm,portsadm"
         xagent, xrole = authz.split(':')
@@ -130,24 +187,56 @@ def add_module_permissions(rdb, module_id, authorizations, node_id):
         else:
             agent_selector = agent.resolve_agent_id(xagent, node_id=node_id)
 
+        if agent_selector is None:
+            continue # resolve_agent_id() already warns about it
+
         # If the agent_selector resolves multiple times to the same value,
-        # the last alter_user() call wins: roles are not accumulated or
-        # merged across calls. Still it is allowed to pass a
-        # comma-separated list of roles as xrole value.
-        alter_user(rdb,
-            user=f'module/{module_id}',
-            revoke=False,
-            role=xrole,
-            on_clause=agent_selector,
-        )
+        # the last authz wins: roles are not accumulated or merged. Still
+        # it is allowed to pass a comma-separated list of roles as xrole
+        # value.
+        for agent_id in _lookup_role_targets(rdb, agent_selector, xrole):
+            permissions[agent_id] = xrole
+    return permissions
+
+def add_module_permissions(rdb, module_id, authorizations, node_id):
+    """Parse authorizations and grant permissions to module_id"""
+    permissions = _resolve_module_permissions(rdb, module_id, authorizations, node_id)
+    if permissions:
+        rdb.hset(f'roles/module/{module_id}', mapping=permissions)
+
+def update_module_permissions(rdb, module_id, authorizations, node_id):
+    """Replace the authorizations of module_id, grant the new permissions
+    and revoke the permissions granted by the previous authorizations that
+    are no longer requested. Permissions granted by other means are kept."""
+    kauthz = f'cluster/authorizations/module/{module_id}'
+    # An older core may have stored malformed values: they would crash the split
+    old_authorizations = filter_authorizations(rdb.smembers(kauthz), f'module/{module_id}')
+    old_permissions = _resolve_module_permissions(rdb, module_id, old_authorizations, node_id)
+    new_permissions = _resolve_module_permissions(rdb, module_id, authorizations, node_id)
+    current_permissions = rdb.hgetall(f'roles/module/{module_id}')
+    # A field still holding the role of the old label was granted by it.
+    # If it holds something else, it was changed by other means: keep it.
+    obsolete = [agent_id for agent_id, role in old_permissions.items()
+        if agent_id not in new_permissions and current_permissions.get(agent_id) == role]
+    # Write everything at once: if the previous authorizations were replaced
+    # alone, a failure here would lose track of the roles to revoke.
+    trx = rdb.pipeline()
+    trx.delete(kauthz)
+    if authorizations:
+        trx.sadd(kauthz, *authorizations)
+    if obsolete:
+        trx.hdel(f'roles/module/{module_id}', *obsolete)
+    if new_permissions:
+        trx.hset(f'roles/module/{module_id}', mapping=new_permissions)
+    trx.execute()
 
 def check_authorizations_sanity(authorizations):
     for authz in authorizations:
         # Validation assertions:
+        # Malformed entries and the owner role are dropped later by
+        # filter_authorizations(), with a warning.
         contains_forbidden_char = ('*' in authz or '[' in authz or '?' in authz)
-        lacks_mandatory_separator = (not ':' in authz)
-        grants_too_much_permissions = (authz == 'cluster:owner')
-        if contains_forbidden_char or lacks_mandatory_separator or grants_too_much_permissions:
+        if contains_forbidden_char:
             return False
 
     return True

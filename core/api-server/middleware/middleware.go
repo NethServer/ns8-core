@@ -313,9 +313,9 @@ func InitJWT() *jwt.GinJWTMiddleware {
 					return false
 				}
 
-				// bypass auth for GET requests: // TODO
+				// GET requests follow the read access rules
 				if c.Request.Method == "GET" {
-					return true
+					return methods.AuthorizeRead(c, v.Username)
 				}
 
 				// bypass for 2FA apis

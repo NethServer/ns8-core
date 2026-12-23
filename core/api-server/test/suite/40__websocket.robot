@@ -51,3 +51,18 @@ Authorization can be renewed with a new token
     Fake Agent Completes Task    cluster    ws-task-3    output="ok"
     ${message} =    Websocket Receive Json
     Should Be Equal    ${message}[name]    progress/cluster/task/ws-task-3
+
+Only cluster owners read the logs
+    ${token} =    Get token of    bob
+    Open WebSocket
+    Websocket Authorize    ${token}
+    Websocket Send Json    {"action": "logs-start", "payload": {"id": "l1", "mode": "dump", "lines": "10", "entity": "cluster"}}
+    ${message} =    Websocket Receive Json
+    Should Be Equal    ${message}[name]    logs-start
+    Should Be Equal    ${message}[payload][message]    forbidden
+    ${token} =    Get token of    carol
+    Websocket Authorize    ${token}
+    Websocket Send Json    {"action": "logs-start", "payload": {"id": "l2", "mode": "dump", "lines": "10", "entity": "cluster"}}
+    ${message} =    Websocket Receive Json
+    Should Be Equal    ${message}[name]    logs-start
+    Should Not Be Equal    ${message}[payload][message]    forbidden

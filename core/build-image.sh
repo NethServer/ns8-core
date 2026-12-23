@@ -135,7 +135,15 @@ container=$(buildah from docker.io/library/alpine:3.23.7)
 reponame="restic"
 buildah run ${container} sh <<'EOF'
 apk add --no-cache restic
+# Mount points of a read-only container (see agent.prepare_restic_command)
+mkdir -p /var/cache/restic
+touch /etc/state-include.conf /etc/state-exclude.conf
 EOF
+# /etc/resolv.conf is mounted during "buildah run" and removed afterwards:
+# copy an empty file to keep its mount point in the image
+restic_empty_file=$(mktemp)
+cleanup_list+=("${restic_empty_file}")
+buildah copy --chmod 0644 "${container}" "${restic_empty_file}" /etc/resolv.conf
 buildah config \
     --cmd='[]' \
     --entrypoint='["/usr/bin/restic"]' \
@@ -160,7 +168,6 @@ buildah config \
     --env=RCLONE_CACHE_DIR=/var/cache/rclone \
     --env=RCLONE_CONFIG=/etc/rclone/rclone.conf \
     --env=RCLONE_UNIX_SOCKET=/var/lib/rclone/rclone.sock \
-    --env=RCLONE_LOG_SYSTEMD=1 \
     ${container}
 buildah commit "${container}" "${repobase}/${reponame}"
 buildah rm "${container}"

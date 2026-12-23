@@ -19,13 +19,15 @@ def main():
     except subprocess.CalledProcessError as ex:
         if 'lsd' in ex.cmd:
             reason = "no_read_permission"
-        elif 'mkdir' in ex.cmd:
+        elif 'rcat' in ex.cmd:
             reason = "no_write_permission"
-        elif 'rmdir' in ex.cmd:
+        elif 'deletefile' in ex.cmd:
             reason = "no_delete_permission"
         else:
             reason = 'unknown'
-        print(f"node {os.environ['NODE_ID']}: {reason} on destination {request['id']} (code={ex.returncode})", file=sys.stderr)
+        print(agent.SD_ERR + f"node {os.environ['NODE_ID']}: {reason} on destination {request['id']} (code={ex.returncode})", file=sys.stderr)
+        for line in (ex.stderr or "").splitlines():
+            print(agent.SD_ERR + "rclone: " + line, file=sys.stderr)
         agent.set_status('validation-failed')
         json.dump([{'field':'','parameter':'','value':{},'error':reason}], fp=sys.stdout)
         sys.exit(2)
@@ -40,14 +42,26 @@ def run_validation(request):
     ]
     if os.getenv("DEBUG") == '1':
         rclone_args.append("-vvvv")
+    run_args = {
+        'temp_config': request['rclone_conf_secret'],
+        'stdout': subprocess.DEVNULL,
+        'stderr': subprocess.PIPE,
+        'text': True,
+        'check': True,
+    }
     rpath = request['id'] + ':' + request['basepath']
-    # Test if connection and read-access is successfull
-    cluster.backup.run_rclone(['lsd', rpath] + rclone_args, temp_config=request['rclone_conf_secret'], stdout=subprocess.DEVNULL, check=True)
+    # Test if connection and read-access is successful
+    cluster.backup.run_rclone(['lsd', rpath] + rclone_args, **run_args)
 
-    # Test write access, by creating and deleting a directory
-    remote_test_dir = rpath + '/' + os.environ["AGENT_TASK_ID"] + '.tmp'
-    cluster.backup.run_rclone(['mkdir', remote_test_dir] + rclone_args, temp_config=request['rclone_conf_secret'], stdout=subprocess.DEVNULL, check=True)
-    cluster.backup.run_rclone(['rmdir', remote_test_dir] + rclone_args, temp_config=request['rclone_conf_secret'], stdout=subprocess.DEVNULL, check=True)
+    # Test write and delete access with a small temporary file. A
+    # directory is not enough: on object storage it does not really exist.
+    test_file_name = os.environ["AGENT_TASK_ID"] + '.tmp'
+    if request['basepath'].strip('/'):
+        remote_test_file = rpath.rstrip('/') + '/' + test_file_name
+    else:
+        remote_test_file = request['id'] + ':' + test_file_name
+    cluster.backup.run_rclone(['rcat', remote_test_file] + rclone_args, input="NethServer backup destination write test\n", **run_args)
+    cluster.backup.run_rclone(['deletefile', remote_test_file] + rclone_args, **run_args)
     json.dump({"node_id":int(os.environ["NODE_ID"]),"id": request["id"]}, fp=sys.stdout)
 
 if __name__ == "__main__":

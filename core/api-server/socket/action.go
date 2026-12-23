@@ -38,6 +38,7 @@ import (
 	"github.com/olahol/melody"
 	"github.com/pkg/errors"
 
+	"github.com/NethServer/ns8-core/core/api-server/methods"
 	"github.com/NethServer/ns8-core/core/api-server/middleware"
 	"github.com/NethServer/ns8-core/core/api-server/models"
 	"github.com/NethServer/ns8-core/core/api-server/utils"
@@ -93,6 +94,14 @@ func Action(socketAction models.SocketAction, s *melody.Session, wg *sync.WaitGr
 		// must have sent a valid authorize message
 		if s != nil && !validSessionFilter(s) {
 			refuseLogsStart(s, logsAction, "not authorized")
+			break
+		}
+
+		// logs carry the error output of every task: only cluster
+		// administrators read them. Roles are read at every request, as
+		// they can change while the session is open.
+		if s != nil && !sessionIsClusterAdmin(s) {
+			refuseLogsStart(s, logsAction, "forbidden")
 			break
 		}
 
@@ -327,9 +336,27 @@ func Action(socketAction models.SocketAction, s *melody.Session, wg *sync.WaitGr
 		// error, exp is zero.
 		s.Set("exp", exp)
 
+		// Store the user name, to check its roles. A token without it
+		// stores an empty name, which has no access.
+		username, _ := mClaims["id"].(string)
+		s.Set("username", username)
+
 		// Do not send back any message to a successfully authorized
 		// session, just keep the socket open.
 	}
+}
+
+// sessionIsClusterAdmin reports whether the session user is a cluster
+// administrator. A Redis error denies access.
+func sessionIsClusterAdmin(s *melody.Session) bool {
+	value, _ := s.Get("username")
+	username, _ := value.(string)
+	isAdmin, err := methods.IsClusterAdmin(username)
+	if err != nil {
+		utils.LogError(errors.Wrap(err, "[SOCKET] error reading the roles of "+username))
+		return false
+	}
+	return isAdmin
 }
 
 // A failed query is log text like any other: logcli and Loki word it, and the
