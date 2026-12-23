@@ -11,7 +11,9 @@ import re
 import subprocess
 
 RCLONE_LOW_LEVEL_RETRIES = 3
-RCLONE_CONNECT_TIMEOUT = 5 * 1_000_000_000 # = 5 seconds
+# Longer than the 5s the resolver waits for each nameserver, so that the
+# next one is tried if the first does not answer
+RCLONE_CONNECT_TIMEOUT = 10 * 1_000_000_000 # = 10 seconds
 
 def serve_combined_remote():
     """Some rclone remote types, like sftp, fail to start on connection
