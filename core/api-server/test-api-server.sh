@@ -19,7 +19,7 @@ set -e
 
 # GOLANG_IMAGE and GOCACHE_VOLUME (a volume name or a host directory) can
 # be overridden, e.g. to reuse images and caches already available
-golang_image=${GOLANG_IMAGE:-docker.io/library/golang:1.26.10-bookworm}
+golang_image=${GOLANG_IMAGE:-docker.io/library/golang:1.26.12-bookworm}
 gocache_volume=${GOCACHE_VOLUME:-gocache-api-server}
 redis_image=docker.io/library/redis:8.8.4-alpine
 
